@@ -32,6 +32,12 @@ CREATE TABLE entries (
 CREATE INDEX entries_node ON entries(node, at);
 CREATE INDEX entries_at ON entries(at);
 CREATE INDEX entries_form ON entries(form, at);
+-- every name that has a kind, and its status now: for counts up the tree
+CREATE TABLE nodes (name TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT '');
+CREATE INDEX nodes_kind ON nodes(kind, status);
+-- numbers to add up the tree (costs, quantities), copies left out
+CREATE TABLE nums (node TEXT NOT NULL, title TEXT NOT NULL, value REAL NOT NULL);
+CREATE INDEX nums_node ON nums(node);
 CREATE VIRTUAL TABLE words USING fts5(text, tokenize = 'unicode61 remove_diacritics 2');
 `
 
@@ -91,21 +97,95 @@ func add(x execer, e Entry) error {
 		return err
 	}
 	id, _ := r.LastInsertId()
-	_, err = x.Exec(`INSERT INTO words (rowid, text) VALUES (?, ?)`, id, text(e))
-	return err
+	if _, err = x.Exec(`INSERT INTO words (rowid, text) VALUES (?, ?)`, id, text(e)); err != nil {
+		return err
+	}
+	if e.Kind != "" {
+		if _, err := x.Exec(`INSERT OR REPLACE INTO nodes (name, kind) VALUES (?, ?)`, e.Node, e.Kind); err != nil {
+			return err
+		}
+	}
+	if st, ok := e.Sets["status"]; ok && e.Link == "" {
+		if _, err := x.Exec(`UPDATE nodes SET status = ? WHERE name = ?`, st, e.Node); err != nil {
+			return err
+		}
+	}
+	for title, v := range e.Totals {
+		if _, err := x.Exec(`INSERT INTO nums (node, title, value) VALUES (?, ?, ?)`, e.Node, title, v); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// Add puts a new entry in the index.
-func (ix *Index) Add(e Entry) error {
+// Add puts new entries in the index, together.
+func (ix *Index) Add(es ...Entry) error {
 	tx, err := ix.db.Begin()
 	if err != nil {
 		return err
 	}
-	if err := add(tx, e); err != nil {
-		tx.Rollback()
-		return err
+	for _, e := range es {
+		if err := add(tx, e); err != nil {
+			tx.Rollback()
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+// under is the SQL for a column being a name or anything below it.
+func under(col, name string) (string, []any) {
+	if name == "" {
+		return "1", nil
+	}
+	return "(" + col + " = ? OR (" + col + " >= ? AND " + col + " < ?))", []any{name, name + ".", name + "/"}
+}
+
+// Totals adds up the numbers of every entry at a name and below it.
+func (ix *Index) Totals(name string) map[string]float64 {
+	out := map[string]float64{}
+	w, args := under("node", name)
+	rows, err := ix.db.Query(`SELECT title, sum(value) FROM nums WHERE `+w+` GROUP BY title`, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		var v float64
+		if rows.Scan(&t, &v) == nil {
+			out[t] = v
+		}
+	}
+	return out
+}
+
+// Count is how many names of a kind are in a status, below a name.
+type Count struct {
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+	N      int    `json:"n"`
+}
+
+// Counts counts the names below a name (not itself) by kind and status.
+func (ix *Index) Counts(name string) []Count {
+	w, args := "1", []any(nil)
+	if name != "" {
+		w, args = "(name >= ? AND name < ?)", []any{name + ".", name + "/"}
+	}
+	rows, err := ix.db.Query(`SELECT kind, status, count(*) FROM nodes WHERE `+w+` GROUP BY kind, status ORDER BY kind, status`, args...)
+	out := []Count{}
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c Count
+		if rows.Scan(&c.Kind, &c.Status, &c.N) == nil {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Query is a search: words, under a name (that name and everything below
@@ -113,6 +193,7 @@ func (ix *Index) Add(e Entry) error {
 type Query struct {
 	Words  string
 	Under  string
+	Within []string // or: any of these names and everything under them
 	Form   string
 	By     string
 	Since  time.Time
@@ -153,8 +234,17 @@ func (ix *Index) Search(q Query) ([]Entry, int, error) {
 	if q.Under != "" {
 		// the name itself, and every name under it: "x.y" is followed by
 		// "x.y." ... "x.y/" in sort order, so the index on node finds them.
-		where = append(where, "(e.node = ? OR (e.node >= ? AND e.node < ?))")
-		args = append(args, q.Under, q.Under+".", q.Under+"/")
+		w, a := under("e.node", q.Under)
+		where = append(where, w)
+		args = append(args, a...)
+	} else if len(q.Within) > 0 {
+		var ors []string
+		for _, n := range q.Within {
+			w, a := under("e.node", n)
+			ors = append(ors, w)
+			args = append(args, a...)
+		}
+		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
 	if q.Form != "" {
 		where = append(where, "e.form = ?")

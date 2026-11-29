@@ -53,6 +53,11 @@ h3 { font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(
 .results { margin-top:.75rem; }
 .results .head { color:var(--soft); font-size:.9rem; margin-bottom:.4rem; }
 .empty { color:var(--soft); font-style:italic; }
+.sum { display:flex; flex-wrap:wrap; gap:.35rem .5rem; margin:-.5rem 0 1rem; font-size:.9rem; color:var(--soft); }
+.kid .line { font-size:.8rem; color:var(--soft); margin-top:.2rem; }
+.kid .money { font-weight:600; color:var(--ink); }
+.badge.warn { color:var(--warn); }
+.about { font-family:ui-monospace, monospace; font-size:.8rem; }
 </style>
 </head>
 <body>
@@ -74,13 +79,15 @@ h3 { font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(
 
   <div class="crumbs" id="crumbs"></div>
   <h2 id="title"></h2>
+  <div class="sum" id="sum"></div>
   <div class="cols">
     <div>
-      <h3 id="kidshead">Under this</h3>
-      <div class="kids" id="kids"></div>
-      <h3>Forms processed here</h3>
+      <div id="kidgroups"></div>
+      <h3 id="formshead">Forms processed here</h3>
       <div class="forms" id="forms"></div>
       <div class="panel" id="panel" hidden></div>
+      <h3 id="peoplehead" hidden>Roles given here</h3>
+      <ul class="entries" id="people"></ul>
     </div>
     <div>
       <h3>Thread</h3>
@@ -96,17 +103,39 @@ const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
 let here = "", node = null;
 
-$("me").value = localStorage.getItem("yggthreads-me") || "";
-$("me").addEventListener("change", () => localStorage.setItem("yggthreads-me", $("me").value.trim()));
+$("me").value = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
+$("me").addEventListener("change", () => { localStorage.setItem("yggthreads-me", $("me").value.trim()); show(here); });
+const me = () => $("me").value.trim();
 
 const when = s => new Date(s).toLocaleString(undefined, { day:"numeric", month:"short", hour:"2-digit", minute:"2-digit" });
 const link = name => el("a", { href: "#" + name, textContent: name || "top" });
+const OPEN = ["reported", "assigned", "reopened", "admitted", "fixed"];
+const isClosed = st => ["discharged", "closed"].includes(st.status);
+const money = v => Math.round(v).toLocaleString();
+const plural = k => k.endsWith("s") ? k : k + "s";
+// "snags: 3 assigned, 2 reported" from counts, open states first; kinds without a status as "64 units"
+function countLine(counts, withPlain) {
+  const by = {};
+  for (const c of counts) (by[c.kind] ||= []).push(c);
+  const out = [];
+  for (const [k, cs] of Object.entries(by)) {
+    const st = cs.filter(c => c.status);
+    if (st.length) {
+      st.sort((a, b) => (OPEN.includes(b.status) - OPEN.includes(a.status)) || b.n - a.n);
+      out.push(plural(k) + ": " + st.map(c => c.n + " " + c.status).join(", "));
+    } else if (withPlain) out.push(cs.reduce((n, c) => n + c.n, 0) + " " + plural(k));
+  }
+  return out;
+}
+const totalLine = t => Object.entries(t || {}).map(([k, v]) => k + " " + money(v));
 
 function entryItem(e, showWhere) {
   const fields = Object.entries(e.fields || {}).map(([k, v]) => el("div", { className: "f", textContent: k + ": " + v }));
   return el("li", {},
     el("div", { className: "when", textContent: when(e.at) + " · " + e.by + " · from " + (e.from || "top") }),
     el("div", { className: "what" }, e.form_title, showWhere ? el("span", {}, " → ", el("a", { className: "where", href: "#" + e.node, textContent: e.node })) : null),
+    e.link ? el("div", { className: "f" }, "about ", el("a", { className: "about", href: "#" + e.link, textContent: e.link }),
+      node && node.links && node.links[e.link] && node.links[e.link].status ? el("span", {}, " now ", el("span", { className: "badge", textContent: node.links[e.link].status })) : null) : null,
     ...fields,
     e.sets ? el("div", { className: "f" }, el("span", { className: "badge", textContent: Object.values(e.sets).join(", ") })) : null);
 }
@@ -129,39 +158,65 @@ async function stats() {
 
 async function show(name) {
   here = name;
-  try { node = await api("/api/node?name=" + encodeURIComponent(name)); }
-  catch (e) { $("title").textContent = e.message; return; }
+  try { node = await api("/api/node?" + new URLSearchParams({ name, as: me() })); }
+  catch (e) {
+    node = null;
+    $("crumbs").replaceChildren(link(""));
+    $("title").textContent = e.message;
+    for (const id of ["sum", "kidgroups", "forms", "thread", "latest", "people"]) $(id).replaceChildren();
+    $("panel").hidden = true;
+    $("latesthead").hidden = $("latestnote").hidden = true;
+    return;
+  }
   const parts = name ? name.split(".") : [];
   $("crumbs").replaceChildren(link(""), ...parts.flatMap((p, i) => [" › ", link(parts.slice(0, i + 1).join("."))]));
-  const st = Object.values(node.state).join(", ");
-  $("title").replaceChildren(node.node.title, el("small", { textContent: (name || "") + (st ? " · " + st : "") }));
-  $("scope").textContent = name || "everything";
+  const st = Object.entries(node.state).map(([k, v]) => k === "assigned_to" ? "with " + v : v).join(", ");
+  $("title").replaceChildren(node.top ? (me() ? "Your places, " + me() : "Fill in “You are” at the top") : node.node.title,
+    el("small", { textContent: (node.app ? node.app + " · " : "") + (name || "") + (st ? " · " + st : "") }));
+  $("people").replaceChildren(...(node.people || []).map(p => el("li", { textContent: p.person + " · " + p.role })));
+  $("peoplehead").hidden = !(node.people || []).length;
+  $("scope").textContent = name || "everywhere you have a role";
   $("all").checked = !name;
 
-  const kinds = [...new Set(node.children.map(c => c.kind).filter(Boolean))];
-  $("kidshead").textContent = kinds.length ? kinds.map(k => k + "s").join(", ") : "Under this";
-  $("kids").replaceChildren(...node.children.map(c => {
-    const st = Object.values(c.state).join(", ");
-    return el("a", { className: "kid" + (c.state.status === "discharged" ? " closed" : ""), href: "#" + c.name },
-      el("b", { textContent: c.title }), el("span", { className: "lab", textContent: c.label }),
-      st ? el("div", {}, el("span", { className: "badge", textContent: st })) : null,
+  // a queue: what the copies here are about, by their status now
+  const linked = {};
+  for (const st of Object.values(node.links || {})) if (st.status) linked[st.status] = (linked[st.status] || 0) + 1;
+  const queue = Object.keys(linked).length ? ["their work: " + Object.entries(linked).sort((a, b) => (OPEN.includes(b[0]) - OPEN.includes(a[0])) || b[1] - a[1]).map(([k, n]) => n + " " + k).join(", ")] : [];
+  const sum = [...queue, ...totalLine(node.totals), ...countLine(node.counts, true)];
+  $("sum").replaceChildren(...(sum.length ? [el("span", { textContent: "Under this:" }), ...sum.map(x => el("span", { className: "badge", textContent: x }))] : []));
+
+  // children, grouped by kind
+  const groups = {};
+  for (const c of node.children) (groups[c.kind || ""] ||= []).push(c);
+  const card = c => {
+    const st = Object.entries(c.state).filter(([k]) => k !== "assigned_to").map(([, v]) => v).join(", ");
+    const lines = countLine(c.counts, false);
+    return el("a", { className: "kid" + (isClosed(c.state) ? " closed" : ""), href: "#" + c.name },
+      el("b", { textContent: c.title }), el("span", { className: "lab", textContent: node.top ? c.name : c.label }),
+      st ? el("div", {}, el("span", { className: "badge" + (/failed/i.test(st) ? " warn" : ""), textContent: st })) : null,
       ...(c.now || []).map(n => el("div", {}, el("span", { className: "badge", textContent: n }))),
-      c.under ? el("div", { className: "lab", textContent: c.under + " under it" }) : null);
-  }));
-  if (!node.children.length) $("kids").replaceChildren(el("p", { className: "empty", textContent: "Nothing under this yet." }));
+      ...totalLine(c.totals).map(x => el("div", { className: "line money", textContent: x })),
+      ...lines.map(x => el("div", { className: "line", textContent: x })),
+      !lines.length && c.under ? el("div", { className: "lab", textContent: c.under + " under it" }) : null);
+  };
+  $("kidgroups").replaceChildren(...Object.entries(groups).map(([k, cs]) =>
+    el("div", {}, el("h3", { textContent: node.top ? "Where you have a role" : k ? plural(k) : "Under this" }), el("div", { className: "kids" }, ...cs.map(card)))));
+  if (!node.children.length) $("kidgroups").replaceChildren(el("h3", { textContent: node.top ? "Where you have a role" : "Under this" }),
+    el("p", { className: "empty", textContent: node.top ? "None yet: someone gives you a role, or you start something below." : "Nothing under this yet." }));
 
   $("forms").replaceChildren(...node.forms.map(f => el("button", { className: "quiet", type: "button", textContent: f.title, onclick: () => openForm(f) })));
-  if (!node.forms.length) $("forms").replaceChildren(el("p", { className: "empty", textContent: "No forms here." }));
+  if (!node.forms.length) $("forms").replaceChildren(el("p", { className: "empty", textContent: "None you may process here." }));
+  $("formshead").textContent = node.top ? "Start something new" : "Forms you may process here";
   $("panel").hidden = true;
 
   $("thread").replaceChildren(...node.entries.slice().reverse().map(e => entryItem(e, false)));
   if (!node.entries.length) $("thread").replaceChildren(el("li", { className: "empty", textContent: "No entries." }));
   window.scrollTo(0, 0);
-  const show = node.children.length > 0;
+  const show = node.children.length > 0 && !node.top;
   $("latesthead").hidden = $("latestnote").hidden = $("latest").hidden = !show;
   $("latest").replaceChildren();
   if (show) {
-    const r = await api("/api/search?" + new URLSearchParams({ under: name, limit: "20" }));
+    const r = await api("/api/search?" + new URLSearchParams({ under: name, limit: "20", as: me() }));
     if (here !== name) return;
     $("latestnote").textContent = r.total.toLocaleString() + " entries under " + (name || "the top") + ", newest " + r.entries.length + " shown, from the index in " + r.ms.toFixed(1) + " ms";
     $("latest").replaceChildren(...r.entries.filter(e => e.node !== name).map(e => entryItem(e, true)));
@@ -174,6 +229,7 @@ function input(f) {
   if (f.type === "long") c = el("textarea", { id });
   else if (f.type === "choice") c = el("select", { id }, el("option", { value: "", textContent: "—" }), ...f.choices.map(x => el("option", { value: x, textContent: x })));
   else if (f.type === "time") c = el("input", { id, type: "datetime-local" });
+  else if (f.type === "ref") c = el("select", { id }, el("option", { value: "", textContent: "—" }), ...((node.refs || {})[f.kind] || []).map(x => el("option", { value: x.name, textContent: x.title + " (" + x.name + ")" })));
   else c = el("input", { id, type: f.type === "number" ? "number" : "text", size: 30 });
   c.required = !!f.required;
   c.name = f.name;
@@ -183,30 +239,33 @@ function input(f) {
 function openForm(f) {
   const p = $("panel");
   let target;
-  if (f.target === "new") {
+  if (f.target === "self") {
+    target = el("input", { id: "target", type: "hidden", value: "" });
+  } else if (f.target === "new") {
     target = el("input", { id: "target", required: true, size: 20, placeholder: f.label === "patient" ? "p-2001" : "" });
   } else {
-    const ok = node.children.filter(c => Object.entries(f.only_if || {}).every(([k, v]) => c.state[k] === v));
-    target = el("select", { id: "target", required: true }, ...ok.map(c => el("option", { value: c.label, textContent: c.title + " (" + c.label + ")" })));
+    const ok = node.children.filter(c => Object.entries(f.only_if || {}).every(([k, v]) => v.split("|").includes(c.state[k])));
+    target = el("select", { id: "target", required: true }, ...ok.map(c => el("option", { value: c.label, textContent: c.title + " (" + c.label + (c.state.status ? ", " + c.state.status : "") + ")" })));
     if (!ok.length) { p.replaceChildren(el("p", { className: "empty", textContent: "No " + (f.label || "one") + " here for " + f.title + "." })); p.hidden = false; return; }
   }
   const msg = el("p", { className: "msg" });
   const form = el("form", {},
     el("b", { textContent: f.title }), el("span", { className: "lab", textContent: "  processed at " + (here || "the top") }),
-    el("div", { className: "row" }, el("label", { htmlFor: "target", textContent: f.target === "new" ? "New " + (f.label || "name") + ", as it goes in the address (letters, digits, -)" : "For which " + (f.label || "one") }), target),
+    f.target === "self" ? target : el("div", { className: "row" }, el("label", { htmlFor: "target", textContent: f.target === "new" ? "New " + (f.label || "name") + ", as it goes in the address (letters, digits, -)" : "For which " + (f.label || "one") }), target),
     ...f.fields.map(input),
     el("button", { textContent: f.title }), msg);
   form.onsubmit = async ev => {
     ev.preventDefault();
-    const by = $("me").value.trim();
+    const by = me();
     if (!by) { msg.className = "msg bad"; msg.textContent = "Fill in “You are” at the top first."; $("me").focus(); return; }
     const fields = {};
     for (const x of f.fields) fields[x.name] = form.elements[x.name].value;
     try {
-      const e = await api("/api/submit", { at: here, form: f.name, target: target.value, fields, by });
+      const r = await api("/api/submit", { at: here, form: f.name, target: target.value, fields, by });
       await show(here); stats();
       const p2 = $("panel"); p2.hidden = false;
-      p2.replaceChildren(el("p", { className: "msg" }, f.title + " done: added to ", el("a", { href: "#" + e.node, textContent: e.node }), "."));
+      p2.replaceChildren(el("p", { className: "msg" }, f.title + " done: added to ", el("a", { href: "#" + r.entry.node, textContent: r.entry.node }),
+        r.copies ? ", with " + (r.copies === 1 ? "a copy" : r.copies + " copies") + " to " + (fields.subcontractor || node.children.find(c => c.label === target.value)?.state.assigned_to || "another thread") : "", "."));
     } catch (err) { msg.className = "msg bad"; msg.textContent = err.message; }
   };
   p.replaceChildren(form);
@@ -216,11 +275,11 @@ function openForm(f) {
 
 $("search").onsubmit = async ev => {
   ev.preventDefault();
-  const q = new URLSearchParams({ q: $("q").value, under: $("all").checked ? "" : here, form: $("sform").value, by: $("sby").value.trim(), since: $("since").value, until: $("until").value });
+  const q = new URLSearchParams({ as: me(), q: $("q").value, under: $("all").checked ? "" : here, form: $("sform").value, by: $("sby").value.trim(), since: $("since").value, until: $("until").value });
   const out = $("results"); out.hidden = false;
   try {
     const r = await api("/api/search?" + q);
-    const where = $("all").checked || !here ? "everything" : here + " and under it";
+    const where = $("all").checked || !here ? "everywhere you have a role" : here + " and under it";
     out.replaceChildren(
       el("div", { className: "head" }, r.total.toLocaleString() + " found in " + where + ", in " + r.ms.toFixed(1) + " ms" + (r.total > r.entries.length ? " (newest " + r.entries.length + " shown)" : ""), "  ",
         el("button", { className: "quiet", type: "button", textContent: "Close", onclick: () => out.hidden = true })),

@@ -3,13 +3,14 @@ package main
 // The tree: every name (x, x.y, x.y.z) is a folder, nested as the name is.
 // A folder holds
 //
-//	_node.json    what the name is: its title, when and from where it was made
-//	_forms/       the forms processed here, for this name's children
+//	_node.json    what the name is: its app (top names), kind and title,
+//	              when, by whom and from where it was made
 //	_entries/     its thread: one file per processed form, never changed
 //
-// Labels have no "_", so these never clash with a child. Everything a name
-// is now (its state: admitted, discharged...) is worked out from its
-// entries; nothing is ever edited in place.
+// Labels have no "_", so these never clash with a child. What a name is now
+// (its state: admitted, discharged, who has which role there) is worked out
+// from its entries; nothing is ever edited in place. The forms come from
+// the apps (forms.go), by the name's kind.
 
 import (
 	"crypto/rand"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,30 +35,42 @@ var labelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 type Field struct {
 	Name     string   `json:"name"`
 	Title    string   `json:"title"`
-	Type     string   `json:"type,omitempty"` // text (default), long, number, choice, time
+	Type     string   `json:"type,omitempty"` // text, long, number, choice, time, ref
 	Required bool     `json:"required,omitempty"`
 	Choices  []string `json:"choices,omitempty"`
+	Total    bool     `json:"total,omitempty"` // number: added up the tree (costs, quantities)
+	Kind     string   `json:"kind,omitempty"`  // ref: picks a name of this kind under the same top name
+}
+
+// Also sends a copy of an entry to another name's thread: the name a ref
+// field picked, or the one the target's state holds (assigned_to).
+type Also struct {
+	Field string `json:"field,omitempty"`
+	State string `json:"state,omitempty"`
 }
 
 // Form is processed at a name and writes an entry into one of its
-// children: a new child (target "new"), or one already there ("child").
+// children: a new child (target "new"), one already there ("child"), or
+// the name itself ("self").
 type Form struct {
 	Name       string            `json:"name"`
 	Title      string            `json:"title"`
-	Target     string            `json:"target"`                  // "new" or "child"
-	Label      string            `json:"label,omitempty"`         // what a child is called: ward, bed, patient
+	Target     string            `json:"target"`
+	Label      string            `json:"label,omitempty"`         // the kind of child: ward, bed, patient
 	TitleFrom  string            `json:"title_from,omitempty"`    // new: the field that names the child
-	OnlyIf     map[string]string `json:"only_if,omitempty"`       // child: only for children in this state
-	OneAtATime map[string]string `json:"one_at_a_time,omitempty"` // new: not while a child is in this state (one patient a bed)
+	OnlyIf     map[string]string `json:"only_if,omitempty"`       // child: only in this state (a|b for either)
+	OneAtATime map[string]string `json:"one_at_a_time,omitempty"` // new: not while another child is in this state
 	Fields     []Field           `json:"fields"`
-	Sets       map[string]string `json:"sets,omitempty"`  // the child's state after
-	Gives      []Form            `json:"gives,omitempty"` // new: the forms the new child gets
+	Sets       map[string]string `json:"sets,omitempty"`  // the state after; "$field" is that field's value
+	Also       []Also            `json:"also,omitempty"`  // copies to other names' threads
+	Roles      bool              `json:"roles,omitempty"` // a role form: needs give roles, not process
 }
 
 // Node is a name in the tree.
 type Node struct {
 	Name    string    `json:"name"`
 	Label   string    `json:"label"`
+	App     string    `json:"app,omitempty"` // top names: the app they're of
 	Kind    string    `json:"kind,omitempty"`
 	Title   string    `json:"title"`
 	Created time.Time `json:"created"`
@@ -66,24 +80,35 @@ type Node struct {
 
 // Entry is one processed form, in its target's thread.
 type Entry struct {
-	ID        string            `json:"id"`
-	Node      string            `json:"node"` // whose thread it's in
-	At        time.Time         `json:"at"`
-	By        string            `json:"by"`
-	From      string            `json:"from"` // where the form was processed
-	Form      string            `json:"form"`
-	FormTitle string            `json:"form_title"`
-	Fields    map[string]string `json:"fields"`
-	Sets      map[string]string `json:"sets,omitempty"`
+	ID        string             `json:"id"`
+	Node      string             `json:"node"` // whose thread it's in
+	At        time.Time          `json:"at"`
+	By        string             `json:"by"`
+	From      string             `json:"from"` // where the form was processed
+	Form      string             `json:"form"`
+	FormTitle string             `json:"form_title"`
+	Fields    map[string]string  `json:"fields"`
+	Sets      map[string]string  `json:"sets,omitempty"`
+	Kind      string             `json:"kind,omitempty"`   // the kind of name it made, if it made one
+	Title     string             `json:"title,omitempty"`  // and that name's title
+	App       string             `json:"app,omitempty"`    // the app of a top name it made
+	Totals    map[string]float64 `json:"totals,omitempty"` // its numbers added up the tree, by field title
+	Link      string             `json:"link,omitempty"`   // a copy: the name the entry is about
 }
 
-// Tree is the folder the names live in. state holds each name's state,
-// worked out from its entries when the tree is read, and kept up to date
-// as entries are added.
+// none, as a state's value, takes the key away (a role taken back).
+const none = "none"
+
+// Tree is the folder the names live in, and the apps whose forms they use.
+// state holds each name's state and kinds each name's kind, worked out
+// when the tree is read and kept up to date as entries are added.
 type Tree struct {
 	Root  string
+	Apps  map[string]*App
 	mu    sync.Mutex
 	state map[string]map[string]string
+	kinds map[string]string // name -> kind
+	apps  map[string]string // top name -> app
 }
 
 func split(name string) []string {
@@ -121,6 +146,17 @@ func Parent(name string) string {
 		return ""
 	}
 	return name[:i]
+}
+
+// Top is a name's top-level name: x for x.y.z.
+func Top(name string) string {
+	top, _, _ := strings.Cut(name, ".")
+	return top
+}
+
+// Allowed says whether a state value v matches want ("a|b" for either).
+func Allowed(want, v string) bool {
+	return slices.Contains(strings.Split(want, "|"), v)
 }
 
 // Exists says whether the name is in the tree.
@@ -162,22 +198,122 @@ func (t *Tree) Children(name string) []string {
 	return out
 }
 
-// Forms are the forms processed at a name.
+// AppOf is the app a name is of, nil for the top.
+func (t *Tree) AppOf(name string) *App {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.appOfLocked(name)
+}
+
+func (t *Tree) appOfLocked(name string) *App {
+	if name == "" {
+		return nil
+	}
+	return t.Apps[t.apps[Top(name)]]
+}
+
+// KindOf is a name's kind.
+func (t *Tree) KindOf(name string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.kinds[name]
+}
+
+// Forms are the forms processed at a name: every app's top forms at the
+// top, otherwise its kind's forms in its app, and the role forms.
 func (t *Tree) Forms(name string) []Form {
-	d := filepath.Join(t.dir(name), "_forms")
-	es, _ := os.ReadDir(d)
-	var out []Form
-	for _, e := range es {
-		if !strings.HasSuffix(e.Name(), ".json") {
+	if name == "" {
+		var out []Form
+		names := make([]string, 0, len(t.Apps))
+		for n := range t.Apps {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			out = append(out, t.Apps[n].Top...)
+		}
+		return out
+	}
+	a := t.AppOf(name)
+	if a == nil {
+		return nil
+	}
+	out := slices.Clone(a.Kinds[t.KindOf(name)])
+	var roles []string
+	for _, r := range a.Roles {
+		roles = append(roles, r.Name)
+	}
+	return append(out,
+		Form{Name: "give-role", Title: "Give a role", Target: "self", Roles: true,
+			Fields: []Field{{Name: "person", Title: "Person", Type: "text", Required: true},
+				{Name: "role", Title: "Role, here and below", Type: "choice", Choices: roles, Required: true}},
+			Sets: map[string]string{"role:$person": "$role"}},
+		Form{Name: "take-role", Title: "Take a role back", Target: "self", Roles: true,
+			Fields: []Field{{Name: "person", Title: "Person", Type: "text", Required: true}},
+			Sets:   map[string]string{"role:$person": none}})
+}
+
+// Can says whether a person may do an action (read, process or roles) at
+// a name: only through a role given to them there or above it.
+func (t *Tree) Can(person, action, name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.canLocked(person, action, name)
+}
+
+func (t *Tree) canLocked(person, action, name string) bool {
+	if person == "" || name == "" {
+		return false
+	}
+	a := t.appOfLocked(name)
+	if a == nil {
+		return false
+	}
+	kind := t.kinds[name]
+	for at := name; at != ""; at = Parent(at) {
+		r := a.Role(t.state[at]["role:"+person])
+		if r == nil {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(d, e.Name()))
-		var f Form
-		if err == nil && json.Unmarshal(b, &f) == nil {
-			out = append(out, f)
+		switch action {
+		case "read":
+			if r.Read {
+				return true
+			}
+		case "process":
+			if r.Everywhere || slices.Contains(r.At, kind) {
+				return true
+			}
+		case "roles":
+			if r.GiveRoles {
+				return true
+			}
 		}
 	}
-	return out
+	return false
+}
+
+// Places are the highest names a person can read: where their roles were
+// given, without the ones inside another.
+func (t *Tree) Places(person string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	for name, st := range t.state {
+		if r := st["role:"+person]; r != "" {
+			if a := t.appOfLocked(name); a != nil && a.Role(r) != nil && a.Role(r).Read {
+				out = append(out, name)
+			}
+		}
+	}
+	sort.Strings(out)
+	var top []string
+	for _, n := range out {
+		if len(top) == 0 || !(n == top[len(top)-1] || strings.HasPrefix(n, top[len(top)-1]+".")) {
+			top = append(top, n)
+		}
+	}
+	return top
 }
 
 // Entries is a name's thread, oldest first.
@@ -212,6 +348,14 @@ func (t *Tree) State(name string) map[string]string {
 func (t *Tree) apply(e Entry) {
 	if t.state == nil {
 		t.state = map[string]map[string]string{}
+		t.kinds = map[string]string{}
+		t.apps = map[string]string{}
+	}
+	if e.Kind != "" {
+		t.kinds[e.Node] = e.Kind
+	}
+	if e.App != "" {
+		t.apps[e.Node] = e.App
 	}
 	if len(e.Sets) == 0 {
 		return
@@ -222,7 +366,11 @@ func (t *Tree) apply(e Entry) {
 		t.state[e.Node] = s
 	}
 	for k, v := range e.Sets {
-		s[k] = v
+		if v == none {
+			delete(s, k)
+		} else {
+			s[k] = v
+		}
 	}
 }
 
@@ -230,10 +378,19 @@ func (t *Tree) apply(e Entry) {
 // each name's state from them, and gives each to fn (for the index).
 func (t *Tree) Walk(fn func(Entry) error) error {
 	t.mu.Lock()
-	t.state = map[string]map[string]string{}
+	t.state, t.kinds, t.apps = nil, nil, nil
+	t.apply(Entry{})
 	t.mu.Unlock()
 	var walk func(name string) error
 	walk = func(name string) error {
+		if n, err := t.Node(name); err == nil && name != "" {
+			t.mu.Lock()
+			t.kinds[name] = n.Kind
+			if n.App != "" {
+				t.apps[name] = n.App
+			}
+			t.mu.Unlock()
+		}
 		for _, e := range t.Entries(name) {
 			t.mu.Lock()
 			t.apply(e)
@@ -252,21 +409,32 @@ func (t *Tree) Walk(fn func(Entry) error) error {
 	return walk("")
 }
 
-// AddForm puts a form at a name (the top, for the first level).
-func (t *Tree) AddForm(name string, f Form) error {
-	d := filepath.Join(t.dir(name), "_forms")
-	if err := os.MkdirAll(d, 0o750); err != nil {
-		return err
+// OfKind are the names of a kind under the same top name as near.
+func (t *Tree) OfKind(kind, near string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	top := Top(near)
+	var out []string
+	for n, k := range t.kinds {
+		if k == kind && Top(n) == top {
+			out = append(out, n)
+		}
 	}
-	b, _ := json.MarshalIndent(f, "", "  ")
-	return os.WriteFile(filepath.Join(d, f.Name+".json"), append(b, '\n'), 0o640)
+	sort.Strings(out)
+	return out
 }
 
-// Submit processes form at name `at` for its child `target` (a label,
-// new or already there), and adds the entry to the child's thread.
-func (t *Tree) Submit(at, formName, target string, fields map[string]string, by string, now time.Time) (Entry, error) {
+// Submit has person `by` process form at name `at` for its child `target`
+// (a label, new or already there; ignored for a form on `at` itself). The
+// entry goes into the target's thread, and its copies (the form's also)
+// into theirs; the first entry given is the target's.
+func (t *Tree) Submit(at, formName, target string, fields map[string]string, by string, now time.Time) ([]Entry, error) {
+	by = strings.TrimSpace(by)
+	if by == "" {
+		return nil, errors.New("say who you are")
+	}
 	if at != "" && !t.Exists(at) {
-		return Entry{}, fmt.Errorf("no %s", at)
+		return nil, fmt.Errorf("no %s", at)
 	}
 	var f *Form
 	for _, x := range t.Forms(at) {
@@ -276,57 +444,75 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 		}
 	}
 	if f == nil {
-		return Entry{}, fmt.Errorf("no form %q at %s", formName, orTop(at))
+		return nil, fmt.Errorf("no form %q at %s", formName, orTop(at))
+	}
+	// Who may: anyone starts an app at the top; otherwise a role here or above.
+	switch {
+	case at == "":
+	case f.Roles && !t.Can(by, "roles", at):
+		return nil, fmt.Errorf("%s can't give roles at %s", by, at)
+	case !f.Roles && !t.Can(by, "process", at):
+		return nil, fmt.Errorf("%s can't process forms at %s", by, at)
 	}
 	clean := map[string]string{}
 	for _, fd := range f.Fields {
 		v := strings.TrimSpace(fields[fd.Name])
 		if v == "" {
 			if fd.Required {
-				return Entry{}, fmt.Errorf("%s is needed", fd.Title)
+				return nil, fmt.Errorf("%s is needed", fd.Title)
 			}
 			continue
 		}
 		switch fd.Type {
 		case "number":
 			if _, err := strconv.ParseFloat(v, 64); err != nil {
-				return Entry{}, fmt.Errorf("%s: a number, please", fd.Title)
+				return nil, fmt.Errorf("%s: a number, please", fd.Title)
 			}
 		case "choice":
-			ok := false
-			for _, c := range fd.Choices {
-				ok = ok || c == v
-			}
-			if !ok {
-				return Entry{}, fmt.Errorf("%s: pick one of %s", fd.Title, strings.Join(fd.Choices, ", "))
+			if !slices.Contains(fd.Choices, v) {
+				return nil, fmt.Errorf("%s: pick one of %s", fd.Title, strings.Join(fd.Choices, ", "))
 			}
 		case "time":
 			if _, err := time.ParseInLocation("2006-01-02T15:04", v, time.Local); err != nil {
-				return Entry{}, fmt.Errorf("%s: a date and time, please", fd.Title)
+				return nil, fmt.Errorf("%s: a date and time, please", fd.Title)
+			}
+		case "ref":
+			if t.KindOf(v) != fd.Kind || Top(v) != Top(child(at, "x")) {
+				return nil, fmt.Errorf("%s: pick a %s", fd.Title, fd.Kind)
 			}
 		}
 		clean[fd.Name] = v
 	}
-	if strings.TrimSpace(by) == "" {
-		return Entry{}, errors.New("say who you are")
-	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	label := strings.ToLower(strings.TrimSpace(target))
-	if !labelRE.MatchString(label) {
-		return Entry{}, fmt.Errorf("%q can't be a name: letters, digits and - only", target)
+	name := at
+	if f.Target != "self" {
+		label := strings.ToLower(strings.TrimSpace(target))
+		if !labelRE.MatchString(label) {
+			return nil, fmt.Errorf("%q can't be a name: letters, digits and - only", target)
+		}
+		name = child(at, label)
 	}
-	name := child(at, label)
+	var app string // a new top name's app
 	switch f.Target {
 	case "new":
 		if t.Exists(name) {
-			return Entry{}, fmt.Errorf("%s is there already", name)
+			return nil, fmt.Errorf("%s is there already", name)
 		}
 		for _, c := range t.Children(at) {
 			for k, v := range f.OneAtATime {
-				if v != "" && t.state[child(at, c)][k] == v {
-					return Entry{}, fmt.Errorf("%s is %s here already: one at a time", child(at, c), v)
+				if v != "" && Allowed(v, t.state[child(at, c)][k]) {
+					return nil, fmt.Errorf("%s is %s here already: one at a time", child(at, c), v)
+				}
+			}
+		}
+		if at == "" {
+			for _, a := range t.Apps {
+				for _, tf := range a.Top {
+					if tf.Name == f.Name {
+						app = a.Name
+					}
 				}
 			}
 		}
@@ -335,50 +521,180 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 			title = target
 		}
 		if err := os.MkdirAll(filepath.Join(t.dir(name), "_entries"), 0o750); err != nil {
-			return Entry{}, err
+			return nil, err
 		}
-		b, _ := json.MarshalIndent(Node{Label: label, Kind: f.Label, Title: title, Created: now.UTC(), By: by, From: at}, "", "  ")
+		b, _ := json.MarshalIndent(Node{Label: name[strings.LastIndex(name, ".")+1:], App: app, Kind: f.Label, Title: title, Created: now.UTC(), By: by, From: at}, "", "  ")
 		if err := os.WriteFile(filepath.Join(t.dir(name), "_node.json"), append(b, '\n'), 0o640); err != nil {
-			return Entry{}, err
-		}
-		for _, g := range f.Gives {
-			if err := t.AddForm(name, g); err != nil {
-				return Entry{}, err
-			}
+			return nil, err
 		}
 	case "child":
-		if !t.Exists(name) {
-			return Entry{}, fmt.Errorf("no %s", name)
+		if !t.Exists(name) || t.kinds[name] != f.Label {
+			return nil, fmt.Errorf("no %s %s", f.Label, name)
 		}
 		for k, v := range f.OnlyIf {
-			if t.state[name][k] != v {
-				return Entry{}, fmt.Errorf("%s isn't %s", name, v)
+			if !Allowed(v, t.state[name][k]) {
+				return nil, fmt.Errorf("%s isn't %s", name, strings.ReplaceAll(v, "|", " or "))
 			}
 		}
+	case "self":
+		if at == "" {
+			return nil, errors.New("not at the top")
+		}
 	default:
-		return Entry{}, fmt.Errorf("form %q: target %q", f.Name, f.Target)
+		return nil, fmt.Errorf("form %q: target %q", f.Name, f.Target)
 	}
 
+	sets := map[string]string{}
+	for k, v := range f.Sets {
+		if fld, ok := strings.CutPrefix(v, "$"); ok {
+			v = clean[fld]
+		}
+		if pre, fld, ok := strings.Cut(k, "$"); ok {
+			k = pre + clean[fld]
+		}
+		if v != "" {
+			sets[k] = v
+		}
+	}
+	if app != "" {
+		sets["role:"+by] = t.Apps[app].Roles[0].Name // who starts it runs it
+	}
+	if len(sets) == 0 {
+		sets = nil
+	}
+	var totals map[string]float64
+	for _, fd := range f.Fields {
+		if v, err := strconv.ParseFloat(clean[fd.Name], 64); fd.Total && err == nil {
+			if totals == nil {
+				totals = map[string]float64{}
+			}
+			totals[fd.Title] += v
+		}
+	}
+	kind := ""
+	if f.Target == "new" {
+		kind = f.Label
+	}
+	newTitle := ""
+	if kind != "" {
+		if newTitle = clean[f.TitleFrom]; newTitle == "" {
+			newTitle = target
+		}
+	}
+	e := Entry{ID: newID(now), Node: name, At: now.UTC(), By: by, From: at, Form: f.Name,
+		FormTitle: f.Title, Fields: clean, Sets: sets, Kind: kind, Title: newTitle, App: app, Totals: totals}
+	// Where the copies go, worked out before the state changes.
+	var to []string
+	for _, a := range f.Also {
+		dest := clean[a.Field]
+		if a.State != "" {
+			dest = t.state[name][a.State]
+		}
+		if dest != "" && dest != name && t.Exists(dest) {
+			to = append(to, dest)
+		}
+	}
+	if err := t.write(e); err != nil {
+		return nil, err
+	}
+	t.apply(e)
+	out := []Entry{e}
+	for _, dest := range to {
+		c := e
+		c.ID, c.Node, c.Link, c.Sets, c.Kind, c.Title, c.App, c.Totals = newID(now), dest, name, nil, "", "", "", nil
+		if err := t.write(c); err != nil {
+			return out, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// lastID is the time in the newest ID made: IDs always go up, so two
+// entries made in the same nanosecond (a role given, then taken back)
+// keep their order when the tree is read again.
+var (
+	idMu   sync.Mutex
+	lastID int64
+)
+
+var idRE = regexp.MustCompile(`^[0-9]{20}-[0-9a-f]{8}$`)
+
+// Take keeps entries made elsewhere (another box, back after time
+// offline): each one not here already is written into its thread, a name
+// one makes is made, and the state of every name that got one is worked
+// out again from its whole thread, so it comes out as if the entries had
+// always been here. Nothing is checked against the forms again: they were
+// checked where they were made. It gives the entries that were new here.
+func (t *Tree) Take(es []Entry) ([]Entry, error) {
+	sort.Slice(es, func(i, j int) bool { return es[i].ID < es[j].ID }) // a name before what's in it
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var fresh []Entry
+	touched := map[string]bool{}
+	for _, e := range es {
+		if !idRE.MatchString(e.ID) || e.Node == "" || !ValidName(e.Node) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(t.dir(e.Node), "_entries", e.ID+".json")); err == nil {
+			continue
+		}
+		if e.Kind != "" && !t.Exists(e.Node) {
+			if p := Parent(e.Node); p != "" && !t.Exists(p) {
+				return fresh, fmt.Errorf("%s: no %s to put it in", e.Node, p)
+			}
+			if err := os.MkdirAll(filepath.Join(t.dir(e.Node), "_entries"), 0o750); err != nil {
+				return fresh, err
+			}
+			b, _ := json.MarshalIndent(Node{Label: e.Node[strings.LastIndex(e.Node, ".")+1:], App: e.App, Kind: e.Kind,
+				Title: e.Title, Created: e.At, By: e.By, From: e.From}, "", "  ")
+			if err := os.WriteFile(filepath.Join(t.dir(e.Node), "_node.json"), append(b, '\n'), 0o640); err != nil {
+				return fresh, err
+			}
+		}
+		if !t.Exists(e.Node) {
+			return fresh, fmt.Errorf("no %s for entry %s", e.Node, e.ID)
+		}
+		if err := t.write(e); err != nil {
+			return fresh, err
+		}
+		fresh = append(fresh, e)
+		touched[e.Node] = true
+	}
+	for n := range touched {
+		delete(t.state, n)
+		for _, e := range t.Entries(n) {
+			t.apply(e)
+		}
+	}
+	return fresh, nil
+}
+
+func newID(now time.Time) string {
+	idMu.Lock()
+	n := now.UnixNano()
+	if n <= lastID {
+		n = lastID + 1
+	}
+	lastID = n
+	idMu.Unlock()
 	r := make([]byte, 4)
 	rand.Read(r)
-	e := Entry{
-		ID: fmt.Sprintf("%020d-%s", now.UnixNano(), hex.EncodeToString(r)), Node: name, At: now.UTC(),
-		By: by, From: at, Form: f.Name, FormTitle: f.Title, Fields: clean, Sets: f.Sets,
-	}
-	d := filepath.Join(t.dir(name), "_entries")
+	return fmt.Sprintf("%020d-%s", n, hex.EncodeToString(r))
+}
+
+// write puts an entry in its name's thread, read-only, never to change.
+func (t *Tree) write(e Entry) error {
+	d := filepath.Join(t.dir(e.Node), "_entries")
 	if err := os.MkdirAll(d, 0o750); err != nil {
-		return Entry{}, err
+		return err
 	}
 	b, _ := json.MarshalIndent(e, "", "  ")
 	tmp := filepath.Join(d, "."+e.ID)
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o440); err != nil {
-		return Entry{}, err
+		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(d, e.ID+".json")); err != nil {
-		return Entry{}, err
-	}
-	t.apply(e)
-	return e, nil
+	return os.Rename(tmp, filepath.Join(d, e.ID+".json"))
 }
 
 func orTop(name string) string {

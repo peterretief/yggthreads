@@ -3,7 +3,7 @@
 // at the level above, written once and never changed; an index built from
 // the entries makes any name, and everything under it, quick to search.
 //
-//	yggthreads seed  [-dir DIR] [-patients N]   the example hospital
+//	yggthreads seed  [-dir DIR] [-patients N] [-projects N]   the examples
 //	yggthreads serve [-dir DIR] [-listen ADDR]  the page, on this machine
 package main
 
@@ -26,8 +26,11 @@ var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)
 
-  yggthreads seed  [-dir DIR] [-patients N]   make the example hospital
+  yggthreads seed  [-dir DIR] [-patients N] [-projects N]   make the examples:
+                   a hospital (x) and a building company (bco)
   yggthreads serve [-dir DIR] [-listen ADDR]  open it in a browser
+  yggthreads workload [-patients N] -out FILE   the hospital's work, to measure with
+  yggthreads bench -workload FILE              measure the threads backend on it
 `
 
 func main() {
@@ -38,16 +41,38 @@ func main() {
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	dir := fs.String("dir", "data", "the tree's folder")
 	patients := fs.Int("patients", 200, "seed: how many patients to admit")
+	projects := fs.Int("projects", 2, "seed: how many building projects")
 	listen := fs.String("listen", "127.0.0.1:7600", "serve: where the page is")
+	appsDir := fs.String("apps", "apps", "the folder of .forms files")
+	out := fs.String("out", "work.jsonl", "workload: where to write it")
+	workload := fs.String("workload", "work.jsonl", "bench: the workload to do")
 	fs.Parse(os.Args[2:])
-	t := &Tree{Root: *dir}
-	if err := run(os.Args[1], t, *patients, *listen); err != nil {
+	apps, err := LoadApps(*appsDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "yggthreads:", err)
+		os.Exit(1)
+	}
+	t := &Tree{Root: *dir, Apps: apps}
+	switch os.Args[1] {
+	case "workload":
+		err = MakeWorkload(apps, *patients, *out)
+	case "bench":
+		err = Bench(apps, *workload)
+	}
+	if os.Args[1] == "workload" || os.Args[1] == "bench" {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "yggthreads:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err := run(os.Args[1], t, *patients, *projects, *listen); err != nil {
 		fmt.Fprintln(os.Stderr, "yggthreads:", err)
 		os.Exit(1)
 	}
 }
 
-func run(cmd string, t *Tree, patients int, listen string) error {
+func run(cmd string, t *Tree, patients, projects int, listen string) error {
 	switch cmd {
 	case "seed":
 		if es, _ := os.ReadDir(t.Root); len(es) > 0 {
@@ -61,6 +86,11 @@ func run(cmd string, t *Tree, patients int, listen string) error {
 		if err != nil {
 			return err
 		}
+		m, err := SeedBuilding(t, projects)
+		if err != nil {
+			return err
+		}
+		n += m
 		fmt.Printf("%d entries in %s, in %v\n", n, t.Root, time.Since(start).Round(time.Millisecond))
 		return nil
 	case "serve":

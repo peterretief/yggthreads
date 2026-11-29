@@ -16,13 +16,35 @@ patient admitted to that bed is `x.y.z.p-1001`.
 | `x.y.z1` (bed) | Admit patient (one at a time) | `x.y.z1.p-1001`, new |
 | `x.y.z1` (bed) | Procedure, Discharge (while admitted) | `x.y.z1.p-1001`'s thread |
 
+The second example is a building company, `bco`, with more to it:
+
+| Processed at | Form | Goes into |
+| --- | --- | --- |
+| the top | Start company | `bco` |
+| `bco` | Start project, Add subcontractor | `bco.p1`, `bco.plumbco` (two kinds under one name) |
+| `bco.p1` | Add building | `bco.p1.a` |
+| `bco.p1.a` | Add floor, Inspection (passed/failed) | `bco.p1.a.f1` |
+| `bco.p1.a.f1` | Add unit, Order materials (cost) | `bco.p1.a.f1.u2` |
+| `bco.p1.a.f1.u2` | Report snag, Assign, Fixed, Sign off, Reopen | `bco.p1.a.f1.u2.s-1001` |
+
+- **A workflow:** a snag is reported, assigned, fixed, then signed off or
+  reopened and assigned again (`only_if` with `a|b`, `sets`).
+- **Across the tree:** Assign picks a subcontractor (a `ref` field) and
+  sends a copy of the entry to their thread (`also`), and Fixed, Sign off
+  and Reopen follow it there (`also` from the snag's `assigned_to`). The
+  subcontractor's page is their queue, each item with its snag's status now.
+  A copy never changes the state of the name it lands in.
+- **Totals up the tree:** a number field marked `total` (the cost) adds up
+  at every level, unit to company; snags are counted by status at every
+  level too, both from the index.
+
 Only the top has a form to start with. A form that makes a name gives it
 its own forms (`gives`), so the whole shape is set once, in `seed.go`.
 
 ## Try it
 
 ```sh
-go build && ./yggthreads seed -patients 200 && ./yggthreads serve
+go build && ./yggthreads seed -patients 200 -projects 2 && ./yggthreads serve
 # open http://127.0.0.1:7600
 ```
 
@@ -61,4 +83,4 @@ taking both, and each machine builds its own index. If this works well, the
 entries go into yggstore storage instead of a plain folder.
 
 Not in the proof of concept: sign-in and who may do what, moving a patient
-to another bed, entries from mail, copies between machines.
+to another bed, entries from mail, copies between machines, photos.

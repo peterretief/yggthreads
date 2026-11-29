@@ -1,19 +1,30 @@
 package main
 
+// The page's API. Every call says who's asking (?as= for reads, "by" for a
+// form), and gets only what that person's roles allow: Tree.Can is the one
+// check, for reading a name, processing a form at it, and giving roles.
+// (Who's asking is taken on trust here; on yggstore it's the signed-in
+// person.)
+
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 )
 
 type childInfo struct {
-	Name  string            `json:"name"`
-	Label string            `json:"label"`
-	Kind  string            `json:"kind"`
-	Title string            `json:"title"`
-	State map[string]string `json:"state"`
-	Under int               `json:"under"` // names one level below it
-	Now   []string          `json:"now"`   // who's in it: its children in a one-at-a-time state
+	Name   string             `json:"name"`
+	Label  string             `json:"label"`
+	Kind   string             `json:"kind"`
+	Title  string             `json:"title"`
+	State  map[string]string  `json:"state"`
+	Under  int                `json:"under"`  // names one level below it
+	Now    []string           `json:"now"`    // who's in it: its children in a one-at-a-time state
+	Totals map[string]float64 `json:"totals"` // its numbers and those below it, added up
+	Counts []Count            `json:"counts"` // names below it, by kind and status
 }
 
 // now is who a name holds at the moment: its children in a state its forms
@@ -24,14 +35,27 @@ func now(t *Tree, name string) []string {
 		for k, v := range f.OneAtATime {
 			for _, c := range t.Children(name) {
 				cn := child(name, c)
-				if t.State(cn)[k] == v {
+				if Allowed(v, t.State(cn)[k]) {
 					n, _ := t.Node(cn)
-					out = append(out, n.Title+" · "+v)
+					out = append(out, n.Title+" · "+t.State(cn)[k])
 				}
 			}
 		}
 	}
 	return out
+}
+
+func info(t *Tree, ix *Index, name string) childInfo {
+	n, _ := t.Node(name)
+	st := t.State(name)
+	for k := range st {
+		if strings.HasPrefix(k, "role:") {
+			delete(st, k)
+		}
+	}
+	return childInfo{Name: name, Label: n.Label, Kind: n.Kind, Title: n.Title,
+		State: st, Under: len(t.Children(name)), Now: now(t, name),
+		Totals: ix.Totals(name), Counts: ix.Counts(name)}
 }
 
 func handler(t *Tree, ix *Index, built int, buildTime time.Duration) http.Handler {
@@ -55,27 +79,78 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration) http.Handle
 	})
 
 	mux.HandleFunc("GET /api/node", func(w http.ResponseWriter, r *http.Request) {
-		name := r.URL.Query().Get("name")
+		name, as := r.URL.Query().Get("name"), strings.TrimSpace(r.URL.Query().Get("as"))
 		n, err := t.Node(name)
 		if err != nil {
 			reply(w, nil, err)
 			return
 		}
+		// The top: the places this person has a role, and the forms that
+		// start an app (anyone may).
+		if name == "" {
+			kids := []childInfo{}
+			for _, p := range t.Places(as) {
+				kids = append(kids, info(t, ix, p))
+			}
+			reply(w, map[string]any{"node": n, "state": map[string]string{}, "children": kids, "forms": t.Forms(""),
+				"entries": []Entry{}, "refs": map[string]any{}, "links": map[string]any{}, "people": []any{},
+				"totals": map[string]float64{}, "counts": []Count{}, "top": true}, nil)
+			return
+		}
+		if !t.Can(as, "read", name) {
+			reply(w, nil, fmt.Errorf("%s has no role at %s or above it", orSomeone(as), name))
+			return
+		}
 		kids := []childInfo{}
 		for _, c := range t.Children(name) {
-			cn, _ := t.Node(child(name, c))
-			kids = append(kids, childInfo{Name: cn.Name, Label: c, Kind: cn.Kind, Title: cn.Title,
-				State: t.State(cn.Name), Under: len(t.Children(cn.Name)), Now: now(t, cn.Name)})
+			kids = append(kids, info(t, ix, child(name, c)))
 		}
 		entries := t.Entries(name)
 		if entries == nil {
 			entries = []Entry{}
 		}
-		forms := t.Forms(name)
-		if forms == nil {
-			forms = []Form{}
+		forms := []Form{}
+		for _, f := range t.Forms(name) {
+			if (f.Roles && t.Can(as, "roles", name)) || (!f.Roles && t.Can(as, "process", name)) {
+				forms = append(forms, f)
+			}
 		}
-		reply(w, map[string]any{"node": n, "state": t.State(name), "children": kids, "forms": forms, "entries": entries}, nil)
+		// ref fields: the names they can pick; copies: the live status of
+		// what they're about.
+		refs := map[string][]map[string]string{}
+		for _, f := range forms {
+			for _, fd := range f.Fields {
+				if fd.Type == "ref" && refs[fd.Kind] == nil {
+					refs[fd.Kind] = []map[string]string{}
+					for _, r := range t.OfKind(fd.Kind, name) {
+						rn, _ := t.Node(r)
+						refs[fd.Kind] = append(refs[fd.Kind], map[string]string{"name": r, "title": rn.Title})
+					}
+				}
+			}
+		}
+		links := map[string]map[string]string{}
+		for _, e := range entries {
+			if e.Link != "" && links[e.Link] == nil {
+				links[e.Link] = map[string]string{"status": t.State(e.Link)["status"]}
+			}
+		}
+		// Who has a role here (given at this name).
+		type person struct {
+			Person string `json:"person"`
+			Role   string `json:"role"`
+		}
+		people := []person{}
+		for k, v := range t.State(name) {
+			if p, ok := strings.CutPrefix(k, "role:"); ok {
+				people = append(people, person{p, v})
+			}
+		}
+		sort.Slice(people, func(i, j int) bool { return people[i].Person < people[j].Person })
+		me := info(t, ix, name)
+		reply(w, map[string]any{"node": n, "state": me.State, "children": kids, "forms": forms, "entries": entries,
+			"refs": refs, "links": links, "people": people, "totals": me.Totals, "counts": me.Counts,
+			"app": t.AppOf(name).Title}, nil)
 	})
 
 	mux.HandleFunc("POST /api/submit", func(w http.ResponseWriter, r *http.Request) {
@@ -90,18 +165,38 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration) http.Handle
 			reply(w, nil, err)
 			return
 		}
-		e, err := t.Submit(in.At, in.Form, in.Target, in.Fields, in.By, time.Now())
-		if err == nil {
-			err = ix.Add(e)
+		es, err := t.Submit(in.At, in.Form, in.Target, in.Fields, in.By, time.Now())
+		if len(es) > 0 {
+			if err2 := ix.Add(es...); err == nil {
+				err = err2
+			}
 		}
-		reply(w, e, err)
+		var first Entry
+		if len(es) > 0 {
+			first = es[0]
+		}
+		reply(w, map[string]any{"entry": first, "copies": len(es) - 1}, err)
 	})
 
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		v := r.URL.Query()
+		as := strings.TrimSpace(v.Get("as"))
 		q := Query{Words: v.Get("q"), Under: v.Get("under"), Form: v.Get("form"), By: v.Get("by"), Limit: 100}
 		if v.Get("limit") == "20" {
 			q.Limit = 20
+		}
+		// Only what this person can read: under a name they can, or
+		// everywhere they have a role.
+		if q.Under != "" && !t.Can(as, "read", q.Under) {
+			reply(w, nil, fmt.Errorf("%s has no role at %s or above it", orSomeone(as), q.Under))
+			return
+		}
+		if q.Under == "" {
+			q.Within = t.Places(as)
+			if len(q.Within) == 0 {
+				reply(w, map[string]any{"entries": []Entry{}, "total": 0, "ms": 0}, nil)
+				return
+			}
 		}
 		if d, err := time.ParseInLocation("2006-01-02", v.Get("since"), time.Local); err == nil {
 			q.Since = d
@@ -121,4 +216,11 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration) http.Handle
 		reply(w, map[string]any{"entries": ix.Count(), "built_from": built, "build_ms": buildTime.Milliseconds(), "forms": ix.Forms()}, nil)
 	})
 	return mux
+}
+
+func orSomeone(as string) string {
+	if as == "" {
+		return "someone unnamed"
+	}
+	return as
 }

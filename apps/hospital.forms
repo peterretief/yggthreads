@@ -1,0 +1,46 @@
+# A hospital: hospital > ward > bed > patient.
+# Forms are processed at a name and write into one of its children.
+
+app hospital "Hospital"
+
+role admin: process everywhere, read, give roles
+role doctor: process at bed, read
+role nurse: process at bed, read
+role viewer: read
+
+top form open-hospital "Open hospital" -> new hospital
+  title from hospital
+  hospital "Hospital's name": text required
+
+kind hospital
+  form open-ward "Open ward" -> new ward
+    title from ward
+    ward "Ward's name": text required
+    type "Type": choice Medical | Surgical | Maternity | Children's | ICU
+
+kind ward
+  form add-bed "Add bed" -> new bed
+    title from bed
+    bed "Bed": text required
+
+kind bed
+  form admit "Admit patient" -> new patient
+    one at a time: status = admitted
+    title from patient
+    patient "Patient's name": text required
+    age "Age": number
+    reason "Reason for admission": long required
+    sets status = admitted
+
+  form procedure "Procedure" -> patient
+    only if status = admitted
+    procedure "Procedure": choice Bloods taken | Blood pressure | Temperature | Medication given | Wound dressing | X-ray | ECG | IV line inserted | IV line removed | Physiotherapy | Doctor's round | Catheter | Ultrasound required
+    notes "Notes": long
+
+  form discharge "Discharge" -> patient
+    only if status = admitted
+    outcome "Outcome": choice Home | Transferred | Deceased required
+    notes "Notes": long
+    sets status = discharged
+
+kind patient

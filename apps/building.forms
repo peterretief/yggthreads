@@ -1,0 +1,94 @@
+# A building company: company > project > building > floor > unit > snag,
+# and subcontractors beside the projects. Snags follow a workflow, and each
+# step is copied to the subcontractor's queue. Material costs add up.
+
+app building "Building projects"
+
+role director: process everywhere, read, give roles
+role site-manager: process at company project building floor unit, read
+role qs: process at floor, read
+role foreman: process at unit, read
+role inspector: process at building, read
+role subcontractor: read
+
+top form start-company "Start company" -> new company
+  title from company
+  company "Company": text required
+
+kind company
+  form start-project "Start project" -> new project
+    title from project
+    project "Project": text required
+    client "Client": text
+    address "Address": text
+
+  form add-subcontractor "Add subcontractor" -> new subcontractor
+    title from name
+    name "Name": text required
+    trade "Trade": choice Plumbing | Electrical | Tiling | Painting | Carpentry required
+    phone "Phone": text
+
+kind subcontractor
+
+kind project
+  form add-building "Add building" -> new building
+    title from building
+    building "Building": text required
+
+kind building
+  form add-floor "Add floor" -> new floor
+    title from floor
+    floor "Floor": text required
+
+  form inspection "Inspection" -> floor
+    inspector "Inspector": text required
+    result "Result": choice Passed | Failed required
+    notes "Notes": long
+    sets inspection = $result
+
+kind floor
+  form add-unit "Add unit" -> new unit
+    title from unit
+    unit "Unit": text required
+
+  form order "Order materials" -> unit
+    item "Item": choice Cement | Bricks | Tiles | Paint | Cable | Pipe | Timber | Glass required
+    quantity "Quantity": number required
+    cost "Cost (R)": number required total
+    supplier "Supplier": text
+
+kind unit
+  form report-snag "Report snag" -> new snag
+    title from what
+    what "What's wrong": text required
+    where "Where in the unit": text
+    severity "Severity": choice Minor | Major | Urgent required
+    sets status = reported
+
+  form assign "Assign" -> snag
+    only if status = reported | reopened
+    subcontractor "Subcontractor": ref subcontractor required
+    notes "Notes": long
+    sets status = assigned
+    sets assigned_to = $subcontractor
+    also to subcontractor
+
+  form fixed "Fixed" -> snag
+    only if status = assigned
+    notes "What was done": long required
+    sets status = fixed
+    also to state assigned_to
+
+  form sign-off "Sign off" -> snag
+    only if status = fixed
+    notes "Notes": long
+    sets status = closed
+    also to state assigned_to
+
+  form reopen "Reopen" -> snag
+    only if status = fixed
+    reason "Why it isn't right": long required
+    sets status = reopened
+    also to state assigned_to
+
+kind snag
