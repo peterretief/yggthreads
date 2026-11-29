@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yggthreads</title>
+<style>
+:root { color-scheme: light dark; --ink:#15211C; --paper:#F4F1E8; --card:#FFFDF7; --soft:#5A665F; --line:#D6CFBC; --accent:#2E7A4F; --warn:#9A3B2E; --badge:#E3EFE6; }
+@media (prefers-color-scheme: dark) { :root { --ink:#ECEAE2; --paper:#121B17; --card:#1A2620; --soft:#A9B7AF; --line:#2C3D35; --accent:#7FD3A0; --warn:#F09A8A; --badge:#22362B; } }
+* { box-sizing:border-box; }
+body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--paper); color:var(--ink); }
+header { display:flex; gap:1rem; align-items:center; flex-wrap:wrap; padding:.8rem 1.25rem; border-bottom:1px solid var(--line); }
+header h1 { font-size:1.1rem; margin:0; }
+header h1 span { color:var(--accent); }
+header .stats { color:var(--soft); font-size:.85rem; }
+header label { margin-left:auto; color:var(--soft); font-size:.9rem; }
+main { max-width:76rem; margin:0 auto; padding:1rem 1.25rem 4rem; }
+input, select, textarea, button { font:inherit; color:inherit; }
+input, select, textarea { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:.4rem .55rem; }
+textarea { width:100%; min-height:4.5rem; }
+button { background:var(--accent); color:var(--paper); border:0; border-radius:8px; padding:.45rem .9rem; font-weight:600; cursor:pointer; }
+button.quiet { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+a { color:var(--accent); text-decoration:none; }
+a:hover { text-decoration:underline; }
+.search { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.75rem; }
+.search input[type=search] { flex:1 1 16rem; }
+.search .scope { color:var(--soft); font-size:.9rem; }
+.crumbs { margin:1.25rem 0 .25rem; font-size:.95rem; color:var(--soft); }
+h2 { margin:.1rem 0 1rem; font-size:1.6rem; letter-spacing:-.01em; }
+h2 small { font-size:.9rem; color:var(--soft); font-weight:400; margin-left:.5rem; }
+h3 { font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--soft); margin:1.5rem 0 .6rem; }
+.cols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:2rem; }
+@media (max-width: 52rem) { .cols { grid-template-columns:1fr; } }
+.kids { display:grid; grid-template-columns:repeat(auto-fill, minmax(10.5rem,1fr)); gap:.6rem; }
+.kid { display:block; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.6rem .75rem; color:var(--ink); }
+.kid:hover { border-color:var(--accent); text-decoration:none; }
+.kid b { display:block; }
+.kid .lab { font-family:ui-monospace, monospace; font-size:.8rem; color:var(--soft); }
+.kid.closed { opacity:.55; }
+.badge { display:inline-block; font-size:.75rem; padding:.05rem .45rem; border-radius:99px; background:var(--badge); color:var(--accent); margin-top:.25rem; }
+.forms { display:flex; gap:.5rem; flex-wrap:wrap; }
+.panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:1rem; margin-top:.75rem; }
+.panel .row { margin:.55rem 0; }
+.panel label { display:block; font-size:.85rem; color:var(--soft); margin-bottom:.15rem; }
+.msg { margin:.5rem 0 0; font-size:.9rem; }
+.msg.bad { color:var(--warn); }
+.entries { list-style:none; padding:0; margin:0; }
+.entries li { border-left:3px solid var(--line); padding:.35rem 0 .6rem .85rem; margin-left:.3rem; }
+.entries li .when { font-size:.8rem; color:var(--soft); }
+.entries li .what { font-weight:600; }
+.entries li .where { font-family:ui-monospace, monospace; font-size:.8rem; }
+.entries li .f { color:var(--soft); font-size:.9rem; }
+.results { margin-top:.75rem; }
+.results .head { color:var(--soft); font-size:.9rem; margin-bottom:.4rem; }
+.empty { color:var(--soft); font-style:italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ygg<span>threads</span></h1>
+  <span class="stats" id="stats"></span>
+  <label>You are <input id="me" size="16" placeholder="your name"></label>
+</header>
+<main>
+  <form class="search" id="search">
+    <input type="search" id="q" placeholder="Search: words, names, procedures…" aria-label="Search words">
+    <select id="sform" aria-label="Form"><option value="">any form</option></select>
+    <input id="sby" placeholder="by anyone" size="12" aria-label="By">
+    <input type="date" id="since" aria-label="From date"> – <input type="date" id="until" aria-label="To date">
+    <span class="scope">in <b id="scope"></b> <label><input type="checkbox" id="all"> everything</label></span>
+    <button>Search</button>
+  </form>
+  <div class="results" id="results" hidden></div>
+
+  <div class="crumbs" id="crumbs"></div>
+  <h2 id="title"></h2>
+  <div class="cols">
+    <div>
+      <h3 id="kidshead">Under this</h3>
+      <div class="kids" id="kids"></div>
+      <h3>Forms processed here</h3>
+      <div class="forms" id="forms"></div>
+      <div class="panel" id="panel" hidden></div>
+    </div>
+    <div>
+      <h3>Thread</h3>
+      <ul class="entries" id="thread"></ul>
+      <h3 id="latesthead">Latest under this</h3>
+      <p class="results head" id="latestnote"></p>
+      <ul class="entries" id="latest"></ul>
+    </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+let here = "", node = null;
+
+$("me").value = localStorage.getItem("yggthreads-me") || "";
+$("me").addEventListener("change", () => localStorage.setItem("yggthreads-me", $("me").value.trim()));
+
+const when = s => new Date(s).toLocaleString(undefined, { day:"numeric", month:"short", hour:"2-digit", minute:"2-digit" });
+const link = name => el("a", { href: "#" + name, textContent: name || "top" });
+
+function entryItem(e, showWhere) {
+  const fields = Object.entries(e.fields || {}).map(([k, v]) => el("div", { className: "f", textContent: k + ": " + v }));
+  return el("li", {},
+    el("div", { className: "when", textContent: when(e.at) + " · " + e.by + " · from " + (e.from || "top") }),
+    el("div", { className: "what" }, e.form_title, showWhere ? el("span", {}, " → ", el("a", { className: "where", href: "#" + e.node, textContent: e.node })) : null),
+    ...fields,
+    e.sets ? el("div", { className: "f" }, el("span", { className: "badge", textContent: Object.values(e.sets).join(", ") })) : null);
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function stats() {
+  const s = await api("/api/stats");
+  $("stats").textContent = s.entries.toLocaleString() + " entries · index built from them in " + s.build_ms + " ms at start";
+  const sel = $("sform"), cur = sel.value;
+  sel.replaceChildren(el("option", { value: "", textContent: "any form" }),
+    ...Object.entries(s.forms).sort((a, b) => a[1].localeCompare(b[1])).map(([n, t]) => el("option", { value: n, textContent: t })));
+  sel.value = cur;
+}
+
+async function show(name) {
+  here = name;
+  try { node = await api("/api/node?name=" + encodeURIComponent(name)); }
+  catch (e) { $("title").textContent = e.message; return; }
+  const parts = name ? name.split(".") : [];
+  $("crumbs").replaceChildren(link(""), ...parts.flatMap((p, i) => [" › ", link(parts.slice(0, i + 1).join("."))]));
+  const st = Object.values(node.state).join(", ");
+  $("title").replaceChildren(node.node.title, el("small", { textContent: (name || "") + (st ? " · " + st : "") }));
+  $("scope").textContent = name || "everything";
+  $("all").checked = !name;
+
+  const kinds = [...new Set(node.children.map(c => c.kind).filter(Boolean))];
+  $("kidshead").textContent = kinds.length ? kinds.map(k => k + "s").join(", ") : "Under this";
+  $("kids").replaceChildren(...node.children.map(c => {
+    const st = Object.values(c.state).join(", ");
+    return el("a", { className: "kid" + (c.state.status === "discharged" ? " closed" : ""), href: "#" + c.name },
+      el("b", { textContent: c.title }), el("span", { className: "lab", textContent: c.label }),
+      st ? el("div", {}, el("span", { className: "badge", textContent: st })) : null,
+      ...(c.now || []).map(n => el("div", {}, el("span", { className: "badge", textContent: n }))),
+      c.under ? el("div", { className: "lab", textContent: c.under + " under it" }) : null);
+  }));
+  if (!node.children.length) $("kids").replaceChildren(el("p", { className: "empty", textContent: "Nothing under this yet." }));
+
+  $("forms").replaceChildren(...node.forms.map(f => el("button", { className: "quiet", type: "button", textContent: f.title, onclick: () => openForm(f) })));
+  if (!node.forms.length) $("forms").replaceChildren(el("p", { className: "empty", textContent: "No forms here." }));
+  $("panel").hidden = true;
+
+  $("thread").replaceChildren(...node.entries.slice().reverse().map(e => entryItem(e, false)));
+  if (!node.entries.length) $("thread").replaceChildren(el("li", { className: "empty", textContent: "No entries." }));
+  window.scrollTo(0, 0);
+  const show = node.children.length > 0;
+  $("latesthead").hidden = $("latestnote").hidden = $("latest").hidden = !show;
+  $("latest").replaceChildren();
+  if (show) {
+    const r = await api("/api/search?" + new URLSearchParams({ under: name, limit: "20" }));
+    if (here !== name) return;
+    $("latestnote").textContent = r.total.toLocaleString() + " entries under " + (name || "the top") + ", newest " + r.entries.length + " shown, from the index in " + r.ms.toFixed(1) + " ms";
+    $("latest").replaceChildren(...r.entries.filter(e => e.node !== name).map(e => entryItem(e, true)));
+  }
+}
+
+function input(f) {
+  const id = "f-" + f.name;
+  let c;
+  if (f.type === "long") c = el("textarea", { id });
+  else if (f.type === "choice") c = el("select", { id }, el("option", { value: "", textContent: "—" }), ...f.choices.map(x => el("option", { value: x, textContent: x })));
+  else if (f.type === "time") c = el("input", { id, type: "datetime-local" });
+  else c = el("input", { id, type: f.type === "number" ? "number" : "text", size: 30 });
+  c.required = !!f.required;
+  c.name = f.name;
+  return el("div", { className: "row" }, el("label", { htmlFor: id, textContent: f.title + (f.required ? "" : " (optional)") }), c);
+}
+
+function openForm(f) {
+  const p = $("panel");
+  let target;
+  if (f.target === "new") {
+    target = el("input", { id: "target", required: true, size: 20, placeholder: f.label === "patient" ? "p-2001" : "" });
+  } else {
+    const ok = node.children.filter(c => Object.entries(f.only_if || {}).every(([k, v]) => c.state[k] === v));
+    target = el("select", { id: "target", required: true }, ...ok.map(c => el("option", { value: c.label, textContent: c.title + " (" + c.label + ")" })));
+    if (!ok.length) { p.replaceChildren(el("p", { className: "empty", textContent: "No " + (f.label || "one") + " here for " + f.title + "." })); p.hidden = false; return; }
+  }
+  const msg = el("p", { className: "msg" });
+  const form = el("form", {},
+    el("b", { textContent: f.title }), el("span", { className: "lab", textContent: "  processed at " + (here || "the top") }),
+    el("div", { className: "row" }, el("label", { htmlFor: "target", textContent: f.target === "new" ? "New " + (f.label || "name") + ", as it goes in the address (letters, digits, -)" : "For which " + (f.label || "one") }), target),
+    ...f.fields.map(input),
+    el("button", { textContent: f.title }), msg);
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const by = $("me").value.trim();
+    if (!by) { msg.className = "msg bad"; msg.textContent = "Fill in “You are” at the top first."; $("me").focus(); return; }
+    const fields = {};
+    for (const x of f.fields) fields[x.name] = form.elements[x.name].value;
+    try {
+      const e = await api("/api/submit", { at: here, form: f.name, target: target.value, fields, by });
+      await show(here); stats();
+      const p2 = $("panel"); p2.hidden = false;
+      p2.replaceChildren(el("p", { className: "msg" }, f.title + " done: added to ", el("a", { href: "#" + e.node, textContent: e.node }), "."));
+    } catch (err) { msg.className = "msg bad"; msg.textContent = err.message; }
+  };
+  p.replaceChildren(form);
+  p.hidden = false;
+  target.focus();
+}
+
+$("search").onsubmit = async ev => {
+  ev.preventDefault();
+  const q = new URLSearchParams({ q: $("q").value, under: $("all").checked ? "" : here, form: $("sform").value, by: $("sby").value.trim(), since: $("since").value, until: $("until").value });
+  const out = $("results"); out.hidden = false;
+  try {
+    const r = await api("/api/search?" + q);
+    const where = $("all").checked || !here ? "everything" : here + " and under it";
+    out.replaceChildren(
+      el("div", { className: "head" }, r.total.toLocaleString() + " found in " + where + ", in " + r.ms.toFixed(1) + " ms" + (r.total > r.entries.length ? " (newest " + r.entries.length + " shown)" : ""), "  ",
+        el("button", { className: "quiet", type: "button", textContent: "Close", onclick: () => out.hidden = true })),
+      el("ul", { className: "entries" }, ...r.entries.map(e => entryItem(e, true))));
+  } catch (err) { out.replaceChildren(el("p", { className: "msg bad", textContent: err.message })); }
+};
+
+addEventListener("hashchange", () => show(decodeURIComponent(location.hash.slice(1))));
+show(decodeURIComponent(location.hash.slice(1)));
+stats();
+</script>
+</body>
+</html>
