@@ -55,13 +55,14 @@ search: in the name you're on and everything under it, or everywhere.
 
 ```
 data/x/y/z1/p-1001/
-  _node.json        the name: title, made when, by whom, from where
-  _forms/           the forms processed here (for its children)
-  _entries/         its thread: one read-only .json per entry, by time
+  _thread.jsonl     its thread: one line per entry, only ever added to;
+                    the first line made the name (title, when, by whom)
 data/_index.sqlite  the search index (SQLite FTS5), built again at start
 ```
 
-- **Entries are only added**, never changed or deleted; a name's state
+- **Entries are only added**, as a line at the end of the thread, never
+  changed or deleted. A line cut short (stopped mid-write) is skipped, and
+  an older entry from another box reads in its place by time; a name's state
   (admitted, discharged) is worked out from them.
 - **The index is a copy.** Delete it and nothing is lost; `serve` builds it
   from the entries every time it starts.

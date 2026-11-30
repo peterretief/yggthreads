@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -242,5 +244,51 @@ func TestParseApp(t *testing.T) {
 	f := a.Top[0]
 	if f.Fields[0].Type != "choice" || len(f.Fields[0].Choices) != 2 || !f.Fields[0].Required || f.Sets["s"] != "$n" || a.Kinds["k"][0].Target != "self" {
 		t.Fatalf("%+v", a)
+	}
+}
+
+// A thread is one file a name: a line cut short is skipped and doesn't
+// spoil the next, and an older entry added later still reads in order.
+func TestThreadFile(t *testing.T) {
+	dir := t.TempDir()
+	tr := testTree(t, dir)
+	if _, err := Seed(tr, 3); err != nil {
+		t.Fatal(err)
+	}
+	name := "x.y.z1"
+	before := tr.Entries(name)
+	if len(before) == 0 {
+		t.Fatal("no entries at", name)
+	}
+	f, err := os.OpenFile(filepath.Join(tr.dir(name), threadFile), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"id":"cut sh`)
+	f.Close()
+	es, err := tr.Submit("x.y", "add-bed", "z9", map[string]string{"bed": "Nine"}, "Admin Pillay", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.Entries(name); len(got) != len(before) {
+		t.Fatalf("%d entries after a cut-short line, want %d", len(got), len(before))
+	}
+	// An entry from the past, from another box, goes to the end of the
+	// file but reads where its time puts it.
+	old := before[0]
+	old.ID = fmt.Sprintf("%020d-%s", before[0].At.UnixNano()-1, "0000beef")
+	old.Fields = map[string]string{"note": "late"}
+	old.Sets, old.Kind = nil, ""
+	if fresh, err := tr.Take([]Entry{old}); err != nil || len(fresh) != 1 {
+		t.Fatalf("take: %v %v", fresh, err)
+	}
+	if got := tr.Entries(name); got[0].ID != old.ID || len(got) != len(before)+1 {
+		t.Fatalf("late entry not first: %s", got[0].ID)
+	}
+	if fresh, _ := tr.Take([]Entry{old}); len(fresh) != 0 {
+		t.Fatal("the same entry taken twice")
+	}
+	if n, err := tr.Node("x.y.z9"); err != nil || n.Title != "Nine" || n.By != "Admin Pillay" || es[0].Node != "x.y.z9" {
+		t.Fatalf("new name: %+v %v", n, err)
 	}
 }

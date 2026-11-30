@@ -3,16 +3,18 @@ package main
 // The tree: every name (x, x.y, x.y.z) is a folder, nested as the name is.
 // A folder holds
 //
-//	_node.json    what the name is: its app (top names), kind and title,
-//	              when, by whom and from where it was made
-//	_entries/     its thread: one file per processed form, never changed
+//	_thread.jsonl its thread: one line per processed form, only ever
+//	              added to, never changed. The first is the entry that
+//	              made the name: its app (top names), kind and title,
+//	              when, by whom and from where.
 //
-// Labels have no "_", so these never clash with a child. What a name is now
+// Labels have no "_", so this never clashes with a child. What a name is now
 // (its state: admitted, discharged, who has which role there) is worked out
 // from its entries; nothing is ever edited in place. The forms come from
 // the apps (forms.go), by the name's kind.
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -109,7 +111,12 @@ type Tree struct {
 	state map[string]map[string]string
 	kinds map[string]string // name -> kind
 	apps  map[string]string // top name -> app
+	nodes map[string]Node   // name -> what it is, from the entry that made it
+	ids   map[string]bool   // every entry ID in the tree (Take skips those)
 }
+
+// threadFile is the name of every name's thread.
+const threadFile = "_thread.jsonl"
 
 func split(name string) []string {
 	if name == "" {
@@ -168,21 +175,32 @@ func (t *Tree) Exists(name string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// Node reads a name.
+// Node is what a name is, from the entry that made it.
 func (t *Tree) Node(name string) (Node, error) {
 	if name == "" {
 		return Node{Title: "Everything"}, nil
 	}
+	t.mu.Lock()
+	n, ok := t.nodes[name]
+	t.mu.Unlock()
+	if ok {
+		return n, nil
+	}
 	if !t.Exists(name) {
 		return Node{}, fmt.Errorf("no %s", name)
 	}
-	var n Node
-	b, err := os.ReadFile(filepath.Join(t.dir(name), "_node.json"))
-	if err == nil {
-		err = json.Unmarshal(b, &n)
+	for _, e := range t.Entries(name) {
+		if e.Kind != "" {
+			return nodeOf(e), nil
+		}
 	}
-	n.Name = name
-	return n, err
+	return Node{Name: name, Label: name[strings.LastIndex(name, ".")+1:]}, nil
+}
+
+// nodeOf is the name an entry made.
+func nodeOf(e Entry) Node {
+	return Node{Name: e.Node, Label: e.Node[strings.LastIndex(e.Node, ".")+1:], App: e.App, Kind: e.Kind,
+		Title: e.Title, Created: e.At, By: e.By, From: e.From}
 }
 
 // Children are the labels one level down, sorted.
@@ -316,22 +334,34 @@ func (t *Tree) Places(person string) []string {
 	return top
 }
 
-// Entries is a name's thread, oldest first.
+// Entries is a name's thread, oldest first. Lines are added as entries
+// arrive, and one from another box can be older than the last, so they're
+// put in order by ID (which starts with the time). A line cut short (the
+// machine stopped while writing it) is left out.
 func (t *Tree) Entries(name string) []Entry {
-	d := filepath.Join(t.dir(name), "_entries")
-	es, _ := os.ReadDir(d)
+	b, _ := os.ReadFile(filepath.Join(t.dir(name), threadFile))
 	var out []Entry
-	for _, e := range es {
-		if !strings.HasSuffix(e.Name(), ".json") {
+	sorted := true
+	for len(b) > 0 {
+		line := b
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			line, b = b[:i], b[i+1:]
+		} else {
+			b = nil
+		}
+		var en Entry
+		if json.Unmarshal(line, &en) != nil {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(d, e.Name()))
-		var en Entry
-		if err == nil && json.Unmarshal(b, &en) == nil {
-			out = append(out, en)
+		if len(out) > 0 && en.ID < out[len(out)-1].ID {
+			sorted = false
 		}
+		out = append(out, en)
 	}
-	return out // file names start with the time, so they're in order
+	if !sorted {
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	}
+	return out
 }
 
 // State is a name's state: the sets of its entries, oldest first.
@@ -350,9 +380,15 @@ func (t *Tree) apply(e Entry) {
 		t.state = map[string]map[string]string{}
 		t.kinds = map[string]string{}
 		t.apps = map[string]string{}
+		t.nodes = map[string]Node{}
+		t.ids = map[string]bool{}
+	}
+	if e.ID != "" {
+		t.ids[e.ID] = true
 	}
 	if e.Kind != "" {
 		t.kinds[e.Node] = e.Kind
+		t.nodes[e.Node] = nodeOf(e)
 	}
 	if e.App != "" {
 		t.apps[e.Node] = e.App
@@ -378,19 +414,11 @@ func (t *Tree) apply(e Entry) {
 // each name's state from them, and gives each to fn (for the index).
 func (t *Tree) Walk(fn func(Entry) error) error {
 	t.mu.Lock()
-	t.state, t.kinds, t.apps = nil, nil, nil
+	t.state, t.kinds, t.apps, t.nodes, t.ids = nil, nil, nil, nil, nil
 	t.apply(Entry{})
 	t.mu.Unlock()
 	var walk func(name string) error
 	walk = func(name string) error {
-		if n, err := t.Node(name); err == nil && name != "" {
-			t.mu.Lock()
-			t.kinds[name] = n.Kind
-			if n.App != "" {
-				t.apps[name] = n.App
-			}
-			t.mu.Unlock()
-		}
 		for _, e := range t.Entries(name) {
 			t.mu.Lock()
 			t.apply(e)
@@ -516,17 +544,6 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 				}
 			}
 		}
-		title := clean[f.TitleFrom]
-		if title == "" {
-			title = target
-		}
-		if err := os.MkdirAll(filepath.Join(t.dir(name), "_entries"), 0o750); err != nil {
-			return nil, err
-		}
-		b, _ := json.MarshalIndent(Node{Label: name[strings.LastIndex(name, ".")+1:], App: app, Kind: f.Label, Title: title, Created: now.UTC(), By: by, From: at}, "", "  ")
-		if err := os.WriteFile(filepath.Join(t.dir(name), "_node.json"), append(b, '\n'), 0o640); err != nil {
-			return nil, err
-		}
 	case "child":
 		if !t.Exists(name) || t.kinds[name] != f.Label {
 			return nil, fmt.Errorf("no %s %s", f.Label, name)
@@ -636,33 +653,26 @@ func (t *Tree) Take(es []Entry) ([]Entry, error) {
 		if !idRE.MatchString(e.ID) || e.Node == "" || !ValidName(e.Node) {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(t.dir(e.Node), "_entries", e.ID+".json")); err == nil {
+		if t.ids[e.ID] {
 			continue
 		}
 		if e.Kind != "" && !t.Exists(e.Node) {
 			if p := Parent(e.Node); p != "" && !t.Exists(p) {
 				return fresh, fmt.Errorf("%s: no %s to put it in", e.Node, p)
 			}
-			if err := os.MkdirAll(filepath.Join(t.dir(e.Node), "_entries"), 0o750); err != nil {
-				return fresh, err
-			}
-			b, _ := json.MarshalIndent(Node{Label: e.Node[strings.LastIndex(e.Node, ".")+1:], App: e.App, Kind: e.Kind,
-				Title: e.Title, Created: e.At, By: e.By, From: e.From}, "", "  ")
-			if err := os.WriteFile(filepath.Join(t.dir(e.Node), "_node.json"), append(b, '\n'), 0o640); err != nil {
-				return fresh, err
-			}
-		}
-		if !t.Exists(e.Node) {
+		} else if !t.Exists(e.Node) {
 			return fresh, fmt.Errorf("no %s for entry %s", e.Node, e.ID)
 		}
 		if err := t.write(e); err != nil {
 			return fresh, err
 		}
+		t.ids[e.ID] = true
 		fresh = append(fresh, e)
 		touched[e.Node] = true
 	}
 	for n := range touched {
 		delete(t.state, n)
+		delete(t.nodes, n)
 		for _, e := range t.Entries(n) {
 			t.apply(e)
 		}
@@ -683,18 +693,36 @@ func newID(now time.Time) string {
 	return fmt.Sprintf("%020d-%s", n, hex.EncodeToString(r))
 }
 
-// write puts an entry in its name's thread, read-only, never to change.
+// write adds an entry to the end of its name's thread (making the name's
+// folder if it's new) as one line, in one write. Nothing before it is
+// ever touched.
 func (t *Tree) write(e Entry) error {
-	d := filepath.Join(t.dir(e.Node), "_entries")
+	d := t.dir(e.Node)
 	if err := os.MkdirAll(d, 0o750); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(e, "", "  ")
-	tmp := filepath.Join(d, "."+e.ID)
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o440); err != nil {
+	b, err := json.Marshal(e)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(d, e.ID+".json"))
+	f, err := os.OpenFile(filepath.Join(d, threadFile), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o640)
+	if err != nil {
+		return err
+	}
+	// A line cut short by a stop mid-write is skipped when read; start on
+	// a fresh line so it doesn't take this one with it.
+	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+		last := []byte{'\n'}
+		f.ReadAt(last, fi.Size()-1)
+		if last[0] != '\n' {
+			b = append([]byte{'\n'}, b...)
+		}
+	}
+	_, err = f.Write(append(b, '\n'))
+	if err2 := f.Close(); err == nil {
+		err = err2
+	}
+	return err
 }
 
 func orTop(name string) string {
