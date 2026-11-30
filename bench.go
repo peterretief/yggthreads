@@ -17,6 +17,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"github.com/peterretief/yggthreads/threads"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,20 +36,20 @@ type Work struct {
 	Target  string            `json:"target"`
 	Fields  map[string]string `json:"fields"`
 	Time    time.Time         `json:"time"`
-	Entries []Entry           `json:"entries"`
+	Entries []threads.Entry   `json:"entries"`
 	Late    bool              `json:"late,omitempty"`
 }
 
 // MakeWorkload runs the hospital example in a scratch folder and writes
 // what it did to out.
-func MakeWorkload(apps map[string]*App, patients int, out string) error {
+func MakeWorkload(apps map[string]*threads.App, patients int, out string) error {
 	dir, err := os.MkdirTemp("", "yggthreads-work")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
 	var work []Work
-	if _, err := seedHospital(&Tree{Root: dir, Apps: apps}, patients, func(w Work) { work = append(work, w) }); err != nil {
+	if _, err := seedHospital(&threads.Tree{Root: dir, Apps: apps}, patients, func(w Work) { work = append(work, w) }); err != nil {
 		return err
 	}
 	// In the order it happened: the example writes a patient's whole stay
@@ -138,7 +139,7 @@ func diskUse(dir string) (files, onDisk int64, count int) {
 
 // Bench does the workload with the threads backend and prints what it
 // measured.
-func Bench(apps map[string]*App, path string) error {
+func Bench(apps map[string]*threads.App, path string) error {
 	work, err := readWorkload(path)
 	if err != nil {
 		return err
@@ -148,9 +149,9 @@ func Bench(apps map[string]*App, path string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	t := &Tree{Root: filepath.Join(dir, "tree"), Apps: apps}
+	t := &threads.Tree{Root: filepath.Join(dir, "tree"), Apps: apps}
 	os.MkdirAll(t.Root, 0o750)
-	ix, _, err := Build(filepath.Join(dir, "index.sqlite"), t)
+	ix, _, err := threads.Build(filepath.Join(dir, "index.sqlite"), t)
 	if err != nil {
 		return err
 	}
@@ -160,7 +161,7 @@ func Bench(apps map[string]*App, path string) error {
 	fmt.Println("threads backend (yggthreads)")
 
 	// 1. Writes, each readable at once: through the forms, with their rules.
-	var late []Entry
+	var late []threads.Entry
 	n := 0
 	start := time.Now()
 	for _, w := range work {
@@ -185,8 +186,8 @@ func Bench(apps map[string]*App, path string) error {
 	// 2. The same questions, asked 51 times each.
 	q := func(name string, f func()) { row(name, median(51, f).Round(time.Microsecond)) }
 	fmt.Println("  queries (median of 51)")
-	q("    20 newest entries in ward x.y", func() { ix.Search(Query{Under: "x.y", Limit: 20}) })
-	q("    word search 'bloods' in ward x.y", func() { ix.Search(Query{Under: "x.y", Words: "bloods", Limit: 20}) })
+	q("    20 newest entries in ward x.y", func() { ix.Search(threads.Query{Under: "x.y", Limit: 20}) })
+	q("    word search 'bloods' in ward x.y", func() { ix.Search(threads.Query{Under: "x.y", Words: "bloods", Limit: 20}) })
 	q("    who is in bed x.y.z3 now", func() { now(t, "x.y.z3") })
 	q("    patients by status in the hospital", func() { ix.Counts("x") })
 
@@ -202,9 +203,9 @@ func Bench(apps map[string]*App, path string) error {
 	row(fmt.Sprintf("late entries taken in (%d, from the past)", len(fresh)), time.Since(start).Round(time.Microsecond))
 
 	// 4. Cold start: everything worked out again from the entries.
-	t2 := &Tree{Root: t.Root, Apps: apps}
+	t2 := &threads.Tree{Root: t.Root, Apps: apps}
 	start = time.Now()
-	ix2, built, err := Build(filepath.Join(dir, "index2.sqlite"), t2)
+	ix2, built, err := threads.Build(filepath.Join(dir, "index2.sqlite"), t2)
 	if err != nil {
 		return err
 	}
@@ -223,7 +224,7 @@ func Bench(apps map[string]*App, path string) error {
 	// 5. Size, and what a box for one ward needs.
 	f, d, c := diskUse(t.Root)
 	row("entries on disk: files, bytes, on disk", fmt.Sprintf("%d, %.1f MB, %.1f MB", c, mb(f), mb(d)))
-	ix.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	ix.Checkpoint()
 	ixPath := filepath.Join(dir, "index.sqlite")
 	row("index (SQLite, can be rebuilt)", fmt.Sprintf("%.1f MB", mb(fileSize(ixPath, ixPath+"-wal"))))
 	ix2Path := filepath.Join(dir, "index2.sqlite")

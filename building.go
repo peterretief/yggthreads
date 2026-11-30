@@ -22,6 +22,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/peterretief/yggthreads/threads"
 	"math/rand/v2"
 	"time"
 )
@@ -39,7 +40,7 @@ var snags = map[string][]string{
 // SeedBuilding makes the example company bco: subcontractors, `projects`
 // projects with two buildings each, four floors of four units, materials
 // ordered, floors inspected, and snags at every step of their workflow.
-func SeedBuilding(t *Tree, projects int) (int, error) {
+func SeedBuilding(t *threads.Tree, projects int) (int, error) {
 	s := &seeder{t: t, at: time.Now().Add(-90 * 24 * time.Hour)}
 	const (
 		director  = "Director Mokoena"

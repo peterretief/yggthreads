@@ -1,4 +1,4 @@
-package main
+package threads
 
 // The index: where every entry is, by name, time, form and person, and
 // its words, in SQLite with full-text search, so a search of any name and
@@ -349,3 +349,10 @@ func (ix *Index) Forms() map[string]string {
 }
 
 func (ix *Index) Close() error { return ix.db.Close() }
+
+// Checkpoint folds the write-ahead log into the index file, so its size
+// on disk is the index's own.
+func (ix *Index) Checkpoint() error {
+	_, err := ix.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
+}

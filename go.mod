@@ -1,4 +1,4 @@
-module yggthreads
+module github.com/peterretief/yggthreads
 
 go 1.25.0
 

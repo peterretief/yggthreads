@@ -1,4 +1,4 @@
-package main
+package threads
 
 // An app is one .forms file: its roles, the forms that start it at the
 // top, and for each kind of name, the forms processed there. For example:

@@ -1,4 +1,4 @@
-package main
+package threads
 
 import (
 	"context"
@@ -30,10 +30,7 @@ func TestKeep(t *testing.T) {
 	t.Setenv("FAKE_STORE", store)
 	ctx := context.Background()
 
-	tr := testTree(t, dir)
-	if _, err := Seed(tr, 5); err != nil {
-		t.Fatal(err)
-	}
+	tr := tinyTree(t, dir)
 	k := &Keeper{T: tr, Bin: bin, Peers: "peers.json", MaxBatches: 2}
 	if err := k.Start(); err != nil {
 		t.Fatal(err)
@@ -43,7 +40,7 @@ func TestKeep(t *testing.T) {
 	}
 	give := func(who string) {
 		t.Helper()
-		if _, err := tr.Submit("x", "give-role", "", map[string]string{"person": who, "role": "viewer"}, "Admin Pillay", time.Now()); err != nil {
+		if _, err := tr.Submit("x", "give-role", "", map[string]string{"person": who, "role": "viewer"}, "Ann", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,7 +86,7 @@ func TestKeep(t *testing.T) {
 	if a, b := ids(tr), ids(fresh); !slices.Equal(a, b) {
 		t.Fatalf("restored %d entries, the tree has %d", len(b), len(a))
 	}
-	if !fresh.Can("Back Two", "read", "x.y") {
+	if !fresh.Can("Back Two", "read", "x.a") {
 		t.Fatal("a role given before the wipe is gone after the restore")
 	}
 }

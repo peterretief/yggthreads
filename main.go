@@ -15,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/peterretief/yggthreads/threads"
 	"log"
 	"net/http"
 	"os"
@@ -65,12 +66,12 @@ func main() {
 	every := fs.Duration("every", time.Minute, "keep: how often what's waiting is stored")
 	maxBatches := fs.Int("max-batches", 32, "keep: a top name's batches before they're merged into one")
 	fs.Parse(os.Args[2:])
-	apps, err := LoadApps(*appsDir)
+	apps, err := threads.LoadApps(*appsDir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "yggthreads:", err)
 		os.Exit(1)
 	}
-	t := &Tree{Root: *dir, Apps: apps}
+	t := &threads.Tree{Root: *dir, Apps: apps}
 	switch os.Args[1] {
 	case "workload":
 		err = MakeWorkload(apps, *patients, *out)
@@ -84,9 +85,9 @@ func main() {
 		}
 		return
 	}
-	var k *Keeper
+	var k *threads.Keeper
 	if *keep != "" {
-		k = &Keeper{T: t, Bin: *bin, Peers: *keep, MaxBatches: *maxBatches, Log: log.Printf}
+		k = &threads.Keeper{T: t, Bin: *bin, Peers: *keep, MaxBatches: *maxBatches, Log: log.Printf}
 	} else if os.Args[1] == "keep" || os.Args[1] == "restore" {
 		fmt.Fprintln(os.Stderr, "yggthreads: -keep PEERS is needed: the group's peer list")
 		os.Exit(2)
@@ -103,12 +104,12 @@ type seeds struct {
 	patients, projects, days int
 }
 
-func run(cmd string, t *Tree, k *Keeper, every time.Duration, sd seeds, listen string) error {
+func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, sd seeds, listen string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
 	case "keep":
-		if err := t.Walk(func(Entry) error { return nil }); err != nil {
+		if err := t.Walk(func(threads.Entry) error { return nil }); err != nil {
 			return err
 		}
 		if err := k.Start(); err != nil {
@@ -137,7 +138,7 @@ func run(cmd string, t *Tree, k *Keeper, every time.Duration, sd seeds, listen s
 		}
 		// Into a tree with names already: what's there is read first, so
 		// the forms know it (a top name taken already is refused).
-		if err := t.Walk(func(Entry) error { return nil }); err != nil {
+		if err := t.Walk(func(threads.Entry) error { return nil }); err != nil {
 			return err
 		}
 		start := time.Now()
@@ -167,7 +168,7 @@ func run(cmd string, t *Tree, k *Keeper, every time.Duration, sd seeds, listen s
 			return errors.New("no tree yet: yggthreads seed makes the example")
 		}
 		start := time.Now()
-		ix, n, err := Build(filepath.Join(t.Root, "_index.sqlite"), t)
+		ix, n, err := threads.Build(filepath.Join(t.Root, "_index.sqlite"), t)
 		if err != nil {
 			return err
 		}

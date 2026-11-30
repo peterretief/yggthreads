@@ -1,7 +1,7 @@
 package main
 
 // The page's API. Every call says who's asking (?as= for reads, "by" for a
-// form), and gets only what that person's roles allow: Tree.Can is the one
+// form), and gets only what that person's roles allow: threads.Tree.Can is the one
 // check, for reading a name, processing a form at it, and giving roles.
 // (Who's asking is taken on trust here; on yggstore it's the signed-in
 // person.)
@@ -9,6 +9,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/peterretief/yggthreads/threads"
 	"net/http"
 	"sort"
 	"strings"
@@ -24,18 +25,18 @@ type childInfo struct {
 	Under  int                `json:"under"`  // names one level below it
 	Now    []string           `json:"now"`    // who's in it: its children in a one-at-a-time state
 	Totals map[string]float64 `json:"totals"` // its numbers and those below it, added up
-	Counts []Count            `json:"counts"` // names below it, by kind and status
+	Counts []threads.Count    `json:"counts"` // names below it, by kind and status
 }
 
 // now is who a name holds at the moment: its children in a state its forms
 // allow only one at a time (the patient admitted to a bed).
-func now(t *Tree, name string) []string {
+func now(t *threads.Tree, name string) []string {
 	var out []string
 	for _, f := range t.Forms(name) {
 		for k, v := range f.OneAtATime {
 			for _, c := range t.Children(name) {
-				cn := child(name, c)
-				if Allowed(v, t.State(cn)[k]) {
+				cn := threads.Child(name, c)
+				if threads.Allowed(v, t.State(cn)[k]) {
 					n, _ := t.Node(cn)
 					out = append(out, n.Title+" · "+t.State(cn)[k])
 				}
@@ -45,7 +46,7 @@ func now(t *Tree, name string) []string {
 	return out
 }
 
-func info(t *Tree, ix *Index, name string) childInfo {
+func info(t *threads.Tree, ix *threads.Index, name string) childInfo {
 	n, _ := t.Node(name)
 	st := t.State(name)
 	for k := range st {
@@ -58,7 +59,7 @@ func info(t *Tree, ix *Index, name string) childInfo {
 		Totals: ix.Totals(name), Counts: ix.Counts(name)}
 }
 
-func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) http.Handler {
+func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Duration, k *threads.Keeper) http.Handler {
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any, err error) {
 		w.Header().Set("Content-Type", "application/json")
@@ -93,8 +94,8 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) 
 				kids = append(kids, info(t, ix, p))
 			}
 			reply(w, map[string]any{"node": n, "state": map[string]string{}, "children": kids, "forms": t.Forms(""),
-				"entries": []Entry{}, "refs": map[string]any{}, "links": map[string]any{}, "people": []any{},
-				"totals": map[string]float64{}, "counts": []Count{}, "top": true}, nil)
+				"entries": []threads.Entry{}, "refs": map[string]any{}, "links": map[string]any{}, "people": []any{},
+				"totals": map[string]float64{}, "counts": []threads.Count{}, "top": true}, nil)
 			return
 		}
 		if !t.Can(as, "read", name) {
@@ -103,13 +104,13 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) 
 		}
 		kids := []childInfo{}
 		for _, c := range t.Children(name) {
-			kids = append(kids, info(t, ix, child(name, c)))
+			kids = append(kids, info(t, ix, threads.Child(name, c)))
 		}
 		entries := t.Entries(name)
 		if entries == nil {
-			entries = []Entry{}
+			entries = []threads.Entry{}
 		}
-		forms := []Form{}
+		forms := []threads.Form{}
 		for _, f := range t.Forms(name) {
 			if (f.Roles && t.Can(as, "roles", name)) || (!f.Roles && t.Can(as, "process", name)) {
 				forms = append(forms, f)
@@ -171,7 +172,7 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) 
 				err = err2
 			}
 		}
-		var first Entry
+		var first threads.Entry
 		if len(es) > 0 {
 			first = es[0]
 		}
@@ -181,7 +182,7 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) 
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		v := r.URL.Query()
 		as := strings.TrimSpace(v.Get("as"))
-		q := Query{Words: v.Get("q"), Under: v.Get("under"), Form: v.Get("form"), By: v.Get("by"), Limit: 100}
+		q := threads.Query{Words: v.Get("q"), Under: v.Get("under"), Form: v.Get("form"), By: v.Get("by"), Limit: 100}
 		if v.Get("limit") == "20" {
 			q.Limit = 20
 		}
@@ -194,7 +195,7 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) 
 		if q.Under == "" {
 			q.Within = t.Places(as)
 			if len(q.Within) == 0 {
-				reply(w, map[string]any{"entries": []Entry{}, "total": 0, "ms": 0}, nil)
+				reply(w, map[string]any{"entries": []threads.Entry{}, "total": 0, "ms": 0}, nil)
 				return
 			}
 		}
@@ -207,7 +208,7 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) 
 		start := time.Now()
 		es, total, err := ix.Search(q)
 		if es == nil {
-			es = []Entry{}
+			es = []threads.Entry{}
 		}
 		reply(w, map[string]any{"entries": es, "total": total, "ms": float64(time.Since(start).Microseconds()) / 1000}, err)
 	})

@@ -19,6 +19,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/peterretief/yggthreads/threads"
 	"math/rand/v2"
 	"sort"
 	"time"
@@ -79,7 +80,7 @@ var faultsSeen = []string{"Dark", "Half the panel dark", "Letters garbled", "Stu
 
 // SeedSigns makes the example signs network: owners, sites, signs and
 // panels, then `days` days of messages, the signs' answers, and faults.
-func SeedSigns(t *Tree, days int) (int, error) {
+func SeedSigns(t *threads.Tree, days int) (int, error) {
 	start := time.Now().Add(-time.Duration(days+1) * 24 * time.Hour)
 	s := &seeder{t: t, at: start}
 	const (

@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/peterretief/yggthreads/threads"
 	"math/rand/v2"
 	"time"
 )
@@ -23,7 +24,7 @@ var (
 
 // seeder processes forms one after another, a few minutes apart.
 type seeder struct {
-	t   *Tree
+	t   *threads.Tree
 	at  time.Time
 	n   int
 	rec func(Work) // if set, given every form processed (yggthreads workload)
@@ -43,9 +44,9 @@ func (s *seeder) do(by, where, form, target string, f map[string]string) error {
 }
 
 // Seed makes the hospital and admits `patients` patients.
-func Seed(t *Tree, patients int) (int, error) { return seedHospital(t, patients, nil) }
+func Seed(t *threads.Tree, patients int) (int, error) { return seedHospital(t, patients, nil) }
 
-func seedHospital(t *Tree, patients int, rec func(Work)) (int, error) {
+func seedHospital(t *threads.Tree, patients int, rec func(Work)) (int, error) {
 	start := time.Now().Add(-time.Duration(patients/4+2) * 24 * time.Hour)
 	s := &seeder{t: t, at: start, rec: rec}
 	const admin = "Admin Pillay"

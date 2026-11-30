@@ -1,4 +1,4 @@
-package main
+package threads
 
 // The tree: every name (x, x.y, x.y.z) is a folder, nested as the name is.
 // A folder holds
@@ -16,6 +16,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -141,7 +142,8 @@ func ValidName(name string) bool {
 	return true
 }
 
-func child(parent, label string) string {
+// Child is the name of label under parent.
+func Child(parent, label string) string {
 	if parent == "" {
 		return label
 	}
@@ -430,7 +432,7 @@ func (t *Tree) Walk(fn func(Entry) error) error {
 			}
 		}
 		for _, c := range t.Children(name) {
-			if err := walk(child(name, c)); err != nil {
+			if err := walk(Child(name, c)); err != nil {
 				return err
 			}
 		}
@@ -507,7 +509,7 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 				return nil, fmt.Errorf("%s: a date and time, please", fd.Title)
 			}
 		case "ref":
-			if t.KindOf(v) != fd.Kind || Top(v) != Top(child(at, "x")) {
+			if t.KindOf(v) != fd.Kind || Top(v) != Top(Child(at, "x")) {
 				return nil, fmt.Errorf("%s: pick a %s", fd.Title, fd.Kind)
 			}
 		}
@@ -522,7 +524,7 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 		if !labelRE.MatchString(label) {
 			return nil, fmt.Errorf("%q can't be a name: letters, digits and - only", target)
 		}
-		name = child(at, label)
+		name = Child(at, label)
 	}
 	var app string // a new top name's app
 	switch f.Target {
@@ -532,8 +534,8 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 		}
 		for _, c := range t.Children(at) {
 			for k, v := range f.OneAtATime {
-				if v != "" && Allowed(v, t.state[child(at, c)][k]) {
-					return nil, fmt.Errorf("%s is %s here already: one at a time", child(at, c), v)
+				if v != "" && Allowed(v, t.state[Child(at, c)][k]) {
+					return nil, fmt.Errorf("%s is %s here already: one at a time", Child(at, c), v)
 				}
 			}
 		}
@@ -651,7 +653,22 @@ var idRE = regexp.MustCompile(`^[0-9]{20}-[0-9a-f]{8}$`)
 // always been here. Nothing is checked against the forms again: they were
 // checked where they were made. It gives the entries that were new here.
 func (t *Tree) Take(es []Entry) ([]Entry, error) {
-	sort.Slice(es, func(i, j int) bool { return es[i].ID < es[j].ID }) // a name before what's in it
+	// Names made first, parents before children, then the rest in time
+	// order: an entry's ID can be older than the one that made its name
+	// (a program recording a late event), but a name is always made
+	// before anything goes in it.
+	sort.SliceStable(es, func(i, j int) bool {
+		mi, mj := es[i].Kind != "", es[j].Kind != ""
+		if mi != mj {
+			return mi
+		}
+		if mi {
+			if di, dj := strings.Count(es[i].Node, "."), strings.Count(es[j].Node, "."); di != dj {
+				return di < dj
+			}
+		}
+		return es[i].ID < es[j].ID
+	})
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var fresh []Entry
@@ -685,6 +702,48 @@ func (t *Tree) Take(es []Entry) ([]Entry, error) {
 		}
 	}
 	return fresh, nil
+}
+
+// Append adds an entry a program made itself, having checked who may
+// (a program with its own page, such as yggsigns): no form is checked. An
+// entry with Kind makes its name, whose parent must be there already
+// (or be the top). Without an ID it gets a new one; with one (made by
+// SameID, so every copy that records the same event gives it the same
+// ID) it's added only if the tree hasn't got it, and Append says so.
+func (t *Tree) Append(e Entry) (bool, error) {
+	if e.Node == "" || !ValidName(e.Node) {
+		return false, fmt.Errorf("%q can't be a name", e.Node)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e.ID == "" {
+		e.ID = newID(e.At)
+	} else if !idRE.MatchString(e.ID) {
+		return false, fmt.Errorf("%q isn't an entry ID", e.ID)
+	} else if t.ids[e.ID] {
+		return false, nil
+	}
+	if e.Kind != "" {
+		if p := Parent(e.Node); p != "" && !t.Exists(p) {
+			return false, fmt.Errorf("%s: no %s to put it in", e.Node, p)
+		}
+	} else if !t.Exists(e.Node) {
+		return false, fmt.Errorf("no %s", e.Node)
+	}
+	if err := t.write(e); err != nil {
+		return false, err
+	}
+	t.apply(e)
+	return true, nil
+}
+
+// SameID is an entry ID for an event, the same wherever it's worked out:
+// at its time, and a hash of what tells it apart (the sign, the person,
+// the message's time). Two copies that each record the event make one
+// entry between them.
+func SameID(at time.Time, what ...string) string {
+	h := sha256.Sum256([]byte(strings.Join(what, "\x00")))
+	return fmt.Sprintf("%020d-%s", at.UnixNano(), hex.EncodeToString(h[:4]))
 }
 
 func newID(now time.Time) string {

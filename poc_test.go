@@ -1,20 +1,19 @@
 package main
 
 import (
-	"fmt"
-	"os"
+	"github.com/peterretief/yggthreads/threads"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
-func testTree(t *testing.T, dir string) *Tree {
+func testTree(t *testing.T, dir string) *threads.Tree {
 	t.Helper()
-	apps, err := LoadApps("apps")
+	apps, err := threads.LoadApps("apps")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Tree{Root: filepath.Join(dir, "tree"), Apps: apps}
+	return &threads.Tree{Root: filepath.Join(dir, "tree"), Apps: apps}
 }
 
 func TestHospital(t *testing.T) {
@@ -24,7 +23,7 @@ func TestHospital(t *testing.T) {
 	if err != nil || n < 40*4 {
 		t.Fatalf("seed: %d %v", n, err)
 	}
-	ix, built, err := Build(filepath.Join(dir, "ix.sqlite"), tr)
+	ix, built, err := threads.Build(filepath.Join(dir, "ix.sqlite"), tr)
 	if err != nil || built != n {
 		t.Fatalf("index: %d of %d, %v", built, n, err)
 	}
@@ -55,16 +54,16 @@ func TestHospital(t *testing.T) {
 	// Searches: a name and everything under it, but not a name that only
 	// starts the same (x.y.z2 is not under x.y.z20, nor the other way).
 	for _, c := range []struct {
-		q    Query
+		q    threads.Query
 		want int
 	}{
-		{Query{Words: "quux"}, 1},
-		{Query{Words: "quux", Under: "x.y"}, 1},
-		{Query{Words: "quux", Under: "x.y.z20"}, 1},
-		{Query{Words: "quux", Under: "x.y.z2"}, 0},
-		{Query{Words: "quux", Under: "x.w"}, 0},
-		{Query{Words: "p-5000"}, 1},
-		{Query{Under: "x.y.z20"}, 2},
+		{threads.Query{Words: "quux"}, 1},
+		{threads.Query{Words: "quux", Under: "x.y"}, 1},
+		{threads.Query{Words: "quux", Under: "x.y.z20"}, 1},
+		{threads.Query{Words: "quux", Under: "x.y.z2"}, 0},
+		{threads.Query{Words: "quux", Under: "x.w"}, 0},
+		{threads.Query{Words: "p-5000"}, 1},
+		{threads.Query{Under: "x.y.z20"}, 2},
 	} {
 		if _, total, err := ix.Search(c.q); err != nil || total != c.want {
 			t.Errorf("%+v: %d, want %d (%v)", c.q, total, c.want, err)
@@ -72,7 +71,7 @@ func TestHospital(t *testing.T) {
 	}
 
 	// The index is only a copy: built again, it has the same.
-	ix2, again, err := Build(filepath.Join(dir, "ix2.sqlite"), tr)
+	ix2, again, err := threads.Build(filepath.Join(dir, "ix2.sqlite"), tr)
 	if err != nil || again != n+2 {
 		t.Fatalf("rebuilt: %d, want %d (%v)", again, n+2, err)
 	}
@@ -89,14 +88,14 @@ func TestBuilding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ix, built, err := Build(filepath.Join(dir, "ix.sqlite"), tr)
+	ix, built, err := threads.Build(filepath.Join(dir, "ix.sqlite"), tr)
 	if err != nil || built != n {
 		t.Fatalf("index: %d of %d, %v", built, n, err)
 	}
 	defer ix.Close()
 	now := time.Now()
 	unit := "bco.p1.a.f0.u1"
-	sub := func(form, target string, f map[string]string) ([]Entry, error) {
+	sub := func(form, target string, f map[string]string) ([]threads.Entry, error) {
 		es, err := tr.Submit(unit, form, target, f, "Foreman Smith", now)
 		if len(es) > 0 {
 			ix.Add(es...)
@@ -156,7 +155,7 @@ func TestBuilding(t *testing.T) {
 	if open == 0 {
 		t.Fatal("assigned snag not counted on its floor")
 	}
-	if _, total, _ := ix.Search(Query{Words: "planed", Under: "bco.wood"}); total != 1 {
+	if _, total, _ := ix.Search(threads.Query{Words: "planed", Under: "bco.wood"}); total != 1 {
 		t.Fatalf("the subcontractor's queue: %d", total)
 	}
 }
@@ -216,7 +215,7 @@ func TestRoles(t *testing.T) {
 		t.Fatal("role taken back still reads")
 	}
 	// Roles come back the same from the entries.
-	if _, _, err := Build(filepath.Join(dir, "ix.sqlite"), tr); err != nil {
+	if _, _, err := threads.Build(filepath.Join(dir, "ix.sqlite"), tr); err != nil {
 		t.Fatal(err)
 	}
 	if tr.Can("Clerk Jacobs", "read", "x.w") || !tr.Can("Clerk Jacobs", "read", "x.y") {
@@ -233,63 +232,17 @@ func TestParseApp(t *testing.T) {
 		"app a \"A\"\nrole r: read\ntop form f \"F\" -> new k\n  x \"X\": blob\nkind k", // bad type
 		"app a \"A\"\nrole r: read\ntop form f \"F\" -> new k\n  x \"X\": text total\nkind k",
 	} {
-		if _, err := ParseApp(bad); err == nil {
+		if _, err := threads.ParseApp(bad); err == nil {
 			t.Errorf("taken: %q", bad)
 		}
 	}
-	a, err := ParseApp("app a \"A\"\nrole r: process at k, read\ntop form f \"F\" -> new k\n  n \"N\": choice One | Two required\n  sets s = $n\nkind k\n  form g \"G\" -> here\n")
+	a, err := threads.ParseApp("app a \"A\"\nrole r: process at k, read\ntop form f \"F\" -> new k\n  n \"N\": choice One | Two required\n  sets s = $n\nkind k\n  form g \"G\" -> here\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := a.Top[0]
 	if f.Fields[0].Type != "choice" || len(f.Fields[0].Choices) != 2 || !f.Fields[0].Required || f.Sets["s"] != "$n" || a.Kinds["k"][0].Target != "self" {
 		t.Fatalf("%+v", a)
-	}
-}
-
-// A thread is one file a name: a line cut short is skipped and doesn't
-// spoil the next, and an older entry added later still reads in order.
-func TestThreadFile(t *testing.T) {
-	dir := t.TempDir()
-	tr := testTree(t, dir)
-	if _, err := Seed(tr, 3); err != nil {
-		t.Fatal(err)
-	}
-	name := "x.y.z1"
-	before := tr.Entries(name)
-	if len(before) == 0 {
-		t.Fatal("no entries at", name)
-	}
-	f, err := os.OpenFile(filepath.Join(tr.dir(name), threadFile), os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.WriteString(`{"id":"cut sh`)
-	f.Close()
-	es, err := tr.Submit("x.y", "add-bed", "z9", map[string]string{"bed": "Nine"}, "Admin Pillay", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := tr.Entries(name); len(got) != len(before) {
-		t.Fatalf("%d entries after a cut-short line, want %d", len(got), len(before))
-	}
-	// An entry from the past, from another box, goes to the end of the
-	// file but reads where its time puts it.
-	old := before[0]
-	old.ID = fmt.Sprintf("%020d-%s", before[0].At.UnixNano()-1, "0000beef")
-	old.Fields = map[string]string{"note": "late"}
-	old.Sets, old.Kind = nil, ""
-	if fresh, err := tr.Take([]Entry{old}); err != nil || len(fresh) != 1 {
-		t.Fatalf("take: %v %v", fresh, err)
-	}
-	if got := tr.Entries(name); got[0].ID != old.ID || len(got) != len(before)+1 {
-		t.Fatalf("late entry not first: %s", got[0].ID)
-	}
-	if fresh, _ := tr.Take([]Entry{old}); len(fresh) != 0 {
-		t.Fatal("the same entry taken twice")
-	}
-	if n, err := tr.Node("x.y.z9"); err != nil || n.Title != "Nine" || n.By != "Admin Pillay" || es[0].Node != "x.y.z9" {
-		t.Fatalf("new name: %+v %v", n, err)
 	}
 }
 
@@ -300,7 +253,7 @@ func TestSigns(t *testing.T) {
 	if err != nil || n < 200 {
 		t.Fatalf("seed: %d %v", n, err)
 	}
-	ix, built, err := Build(filepath.Join(dir, "ix.sqlite"), tr)
+	ix, built, err := threads.Build(filepath.Join(dir, "ix.sqlite"), tr)
 	if err != nil || built != n {
 		t.Fatalf("index: %d of %d, %v", built, n, err)
 	}
@@ -357,10 +310,10 @@ func TestSigns(t *testing.T) {
 		t.Fatalf("routes: %v", st)
 	}
 	// Searching one station's messages.
-	if _, total, err := ix.Search(Query{Under: "signs.northline", Words: "harbour"}); err != nil || total == 0 {
+	if _, total, err := ix.Search(threads.Query{Under: "signs.northline", Words: "harbour"}); err != nil || total == 0 {
 		t.Fatalf("search: %d %v", total, err)
 	}
-	if _, total, _ := ix.Search(Query{Under: "signs.greenfield", Words: "harbour"}); total != 0 {
+	if _, total, _ := ix.Search(threads.Query{Under: "signs.greenfield", Words: "harbour"}); total != 0 {
 		t.Fatalf("the school's signs have %d train messages", total)
 	}
 }

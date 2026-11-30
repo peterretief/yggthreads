@@ -1,4 +1,4 @@
-package main
+package threads
 
 // Keeping the threads in yggstore: the box keeps its readable threads and
 // index, for speed and for working offline, and yggstore keeps the lasting
@@ -104,7 +104,7 @@ func (k *Keeper) Start() error {
 		walk = func(name string) {
 			all = append(all, t.Entries(name)...)
 			for _, c := range t.Children(name) {
-				walk(child(name, c))
+				walk(Child(name, c))
 			}
 		}
 		walk(top)
