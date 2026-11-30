@@ -1,12 +1,13 @@
 package main
 
-// The index: a copy of every entry in SQLite, with full-text search, so a
-// search of any name and everything under it is fast. It holds nothing the
+// The index: where every entry is, by name, time, form and person, and
+// its words, in SQLite with full-text search, so a search of any name and
+// everything under it is fast. It keeps no copy of the entries: the ones
+// a search finds are read from their threads. It holds nothing the
 // entries don't: delete it and it's built again from them.
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -17,17 +18,19 @@ import (
 	_ "github.com/ncruces/go-sqlite3/embed"
 )
 
-type Index struct{ db *sql.DB }
+type Index struct {
+	db *sql.DB
+	t  *Tree // where the entries a search finds are read from
+}
 
 const schema = `
+-- no copy of the entry: it's read from the node's thread by id
 CREATE TABLE entries (
-  id TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
   node TEXT NOT NULL,
   at INTEGER NOT NULL,
   by TEXT NOT NULL,
-  from_node TEXT NOT NULL,
-  form TEXT NOT NULL,
-  entry TEXT NOT NULL
+  form TEXT NOT NULL
 );
 CREATE INDEX entries_node ON entries(node, at);
 CREATE INDEX entries_at ON entries(at);
@@ -38,7 +41,10 @@ CREATE INDEX nodes_kind ON nodes(kind, status);
 -- numbers to add up the tree (costs, quantities), copies left out
 CREATE TABLE nums (node TEXT NOT NULL, title TEXT NOT NULL, value REAL NOT NULL);
 CREATE INDEX nums_node ON nums(node);
-CREATE VIRTUAL TABLE words USING fts5(text, tokenize = 'unicode61 remove_diacritics 2');
+-- the forms used, with their titles
+CREATE TABLE forms (form TEXT PRIMARY KEY, title TEXT NOT NULL) WITHOUT ROWID;
+-- contentless: the words point at entries, and the text isn't kept
+CREATE VIRTUAL TABLE words USING fts5(text, content = '', tokenize = 'unicode61 remove_diacritics 2');
 `
 
 // Build makes the index at path afresh from every entry in the tree.
@@ -55,7 +61,7 @@ func Build(path string, t *Tree) (*Index, int, error) {
 		db.Close()
 		return nil, 0, err
 	}
-	ix := &Index{db: db}
+	ix := &Index{db: db, t: t}
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, 0, err
@@ -69,7 +75,15 @@ func Build(path string, t *Tree) (*Index, int, error) {
 		tx.Rollback()
 		return nil, 0, err
 	}
-	return ix, n, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	// The build went through the write-ahead log: fold it into the
+	// database now, or it stays as big as the index until the next build.
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return nil, 0, err
+	}
+	return ix, n, nil
 }
 
 type execer interface {
@@ -90,10 +104,12 @@ func text(e Entry) string {
 }
 
 func add(x execer, e Entry) error {
-	b, _ := json.Marshal(e)
-	r, err := x.Exec(`INSERT INTO entries (id, node, at, by, from_node, form, entry) VALUES (?,?,?,?,?,?,?)`,
-		e.ID, e.Node, e.At.UnixMilli(), e.By, e.From, e.Form, string(b))
+	r, err := x.Exec(`INSERT INTO entries (id, node, at, by, form) VALUES (?,?,?,?,?)`,
+		e.ID, e.Node, e.At.UnixMilli(), e.By, e.Form)
 	if err != nil {
+		return err
+	}
+	if _, err := x.Exec(`INSERT OR IGNORE INTO forms (form, title) VALUES (?, ?)`, e.Form, e.FormTitle); err != nil {
 		return err
 	}
 	id, _ := r.LastInsertId()
@@ -273,20 +289,39 @@ func (ix *Index) Search(q Query) ([]Entry, int, error) {
 	if q.Limit <= 0 {
 		q.Limit = 100
 	}
-	rows, err := ix.db.Query("SELECT e.entry FROM "+from+w+" ORDER BY e.at DESC LIMIT ?", append(args, q.Limit)...)
+	rows, err := ix.db.Query("SELECT e.node, e.id FROM "+from+w+" ORDER BY e.at DESC LIMIT ?", append(args, q.Limit)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("search: %w", err)
 	}
-	defer rows.Close()
-	var out []Entry
+	type hit struct{ node, id string }
+	var hits []hit
 	for rows.Next() {
-		var s string
-		var e Entry
-		if rows.Scan(&s) == nil && json.Unmarshal([]byte(s), &e) == nil {
+		var h hit
+		if rows.Scan(&h.node, &h.id) == nil {
+			hits = append(hits, h)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	// Each name's thread read once, however many of its entries were found.
+	threads := map[string]map[string]Entry{}
+	var out []Entry
+	for _, h := range hits {
+		th := threads[h.node]
+		if th == nil {
+			th = map[string]Entry{}
+			for _, e := range ix.t.Entries(h.node) {
+				th[e.ID] = e
+			}
+			threads[h.node] = th
+		}
+		if e, ok := th[h.id]; ok {
 			out = append(out, e)
 		}
 	}
-	return out, total, rows.Err()
+	return out, total, nil
 }
 
 // Count is how many entries are indexed.
@@ -299,7 +334,7 @@ func (ix *Index) Count() int {
 // Forms are the forms entries have been made with, by name, with titles.
 func (ix *Index) Forms() map[string]string {
 	out := map[string]string{}
-	rows, err := ix.db.Query(`SELECT form, max(json_extract(entry, '$.form_title')) FROM entries GROUP BY form`)
+	rows, err := ix.db.Query(`SELECT form, title FROM forms`)
 	if err != nil {
 		return out
 	}

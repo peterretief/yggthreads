@@ -223,11 +223,24 @@ func Bench(apps map[string]*App, path string) error {
 	// 5. Size, and what a box for one ward needs.
 	f, d, c := diskUse(t.Root)
 	row("entries on disk: files, bytes, on disk", fmt.Sprintf("%d, %.1f MB, %.1f MB", c, mb(f), mb(d)))
-	ixf, _, _ := diskUse(dir)
-	row("index (SQLite, can be rebuilt)", fmt.Sprintf("%.1f MB", mb(ixf-f)))
+	ix.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	ixPath := filepath.Join(dir, "index.sqlite")
+	row("index (SQLite, can be rebuilt)", fmt.Sprintf("%.1f MB", mb(fileSize(ixPath, ixPath+"-wal"))))
+	ix2Path := filepath.Join(dir, "index2.sqlite")
+	row("  as built from scratch", fmt.Sprintf("%.1f MB", mb(fileSize(ix2Path, ix2Path+"-wal"))))
 	wf, wd, wc := diskUse(filepath.Join(t.Root, "x", "y"))
 	row("one ward (x.y) alone: files, bytes, on disk", fmt.Sprintf("%d, %.1f MB, %.1f MB (%.0f%% of all)", wc, mb(wf), mb(wd), 100*float64(wf)/float64(f)))
 	return nil
 }
 
 func mb(b int64) float64 { return float64(b) / (1 << 20) }
+
+func fileSize(paths ...string) int64 {
+	var n int64
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil {
+			n += fi.Size()
+		}
+	}
+	return n
+}
