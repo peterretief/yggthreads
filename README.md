@@ -38,6 +38,29 @@ The second example is a building company, `bco`, with more to it:
   at every level, unit to company; snags are counted by status at every
   level too, both from the index.
 
+The third example is a signs network, `signs` (`apps/signs.forms`): the
+electronic signs yggsigns runs, with each sign's history as its thread.
+
+| At | Forms processed there | Make or write into |
+|---|---|---|
+| the top | Start a signs network | `signs` |
+| `signs` | Add owner, Add technician | `signs.greenfield`, `signs.tech-mokoena` |
+| `signs.greenfield` | Add site | `signs.greenfield.gate` |
+| `signs.greenfield.gate` | Add sign, Send a message | `signs.greenfield.gate.board` |
+| `...gate.board` | Send (here), The sign answered, Add/Remove a route, Add a panel, Send to a panel, Report a fault, Assign, Reopen, Close | the sign, `...board.panel-1`, `...board.f-1001` |
+| `...board.f-1001` | Fixed (the technician) | the fault |
+
+- **Roles:** the signage admin runs it all; each owner's admin runs their
+  owner; a sign's user sends to that sign only; the YggSign box at a site
+  (or the servers, for signs with their own modem) records each sign's
+  answer; technicians fix the faults given to them, and can't send.
+- **What's on a sign now** is its state: the last message (`showing`) and
+  whether it was `sent`, `shown`, `error` or `garbled`; its routes are
+  `route:VIA` keys.
+- `yggthreads seed -examples signs -days 30` makes four invented owners (a
+  school, a rail operator, a municipality, a pharmacy) and a month of
+  messages, answers and faults.
+
 Only the top has a form to start with. A form that makes a name gives it
 its own forms (`gives`), so the whole shape is set once, in `seed.go`.
 

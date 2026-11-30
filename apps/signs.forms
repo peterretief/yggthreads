@@ -1,0 +1,142 @@
+# Electronic signs, as yggsigns runs them, kept as threads: a signs
+# network > owner (a school, a rail operator) > site (the place) > sign >
+# panel (a sign of several panels, each its own controller). A sign's
+# thread is its history: every message sent, every answer from the sign,
+# every route and fault. Technicians beside the owners get a queue of the
+# faults given to them.
+
+app signs "Signs"
+
+role signage-admin: process everywhere, read, give roles
+role owner-admin: process at owner site sign panel fault, read, give roles
+role user: process at sign panel, read
+role box: process at sign panel
+role technician: process at fault, read
+role viewer: read
+
+top form start-network "Start a signs network" -> new network
+  title from name
+  name "Name": text required
+
+kind network
+  form add-owner "Add owner" -> new owner
+    title from owner
+    owner "Owner": text required
+    type "Type": choice School | Rail | Bus | Municipality | Business | Other required
+    contact "Contact": text
+
+  form add-technician "Add technician" -> new technician
+    title from name
+    name "Name": text required
+    phone "Phone": text
+
+kind technician
+
+kind owner
+  form add-site "Add site" -> new site
+    title from site
+    site "Site": text required
+    address "Address": text
+    box "YggSign box": text
+
+kind site
+  form add-sign "Add sign" -> new sign
+    title from sign
+    sign "Sign": text required
+    protocol "Protocol": choice signs-v1 | nb300 | stx-etx | example-2line required
+    lines "Lines": number
+    sets status = new
+
+  form send "Send a message" -> sign
+    message "Message": long required
+    colour "Colour": choice Red | Green | Amber | White
+    flash "Flash": choice No | Yes
+    scroll "Scroll": choice No | Yes
+    sets status = sent
+    sets showing = $message
+
+kind sign
+  form send-here "Send a message" -> here
+    message "Message": long required
+    colour "Colour": choice Red | Green | Amber | White
+    flash "Flash": choice No | Yes
+    scroll "Scroll": choice No | Yes
+    sets status = sent
+    sets showing = $message
+
+  form answer "The sign answered" -> here
+    answer "Answer": choice shown | error | garbled required
+    detail "Detail": text
+    sets status = $answer
+
+  form add-route "Add a route" -> here
+    via "Via": choice serial | rs485 | mqtt | tcp | ws required
+    port "Port": text
+    address "RS-485 address": text
+    box "Box": text
+    sets route:$via = on
+
+  form remove-route "Remove a route" -> here
+    via "Via": choice serial | rs485 | mqtt | tcp | ws required
+    sets route:$via = none
+
+  form add-panel "Add a panel" -> new panel
+    title from panel
+    panel "Panel": text required
+    position "Position (1 is the top)": number required
+    sets status = new
+
+  form send-panel "Send to a panel" -> panel
+    message "Message": long required
+    colour "Colour": choice Red | Green | Amber | White
+    flash "Flash": choice No | Yes
+    scroll "Scroll": choice No | Yes
+    sets status = sent
+    sets showing = $message
+
+  form report-fault "Report a fault" -> new fault
+    title from what
+    what "What's wrong": text required
+    severity "Severity": choice Minor | Major | Dark required
+    sets status = reported
+
+  form assign "Assign" -> fault
+    only if status = reported | reopened
+    technician "Technician": ref technician required
+    notes "Notes": long
+    sets status = assigned
+    sets assigned_to = $technician
+    also to technician
+
+  form reopen "Reopen" -> fault
+    only if status = fixed
+    reason "Why it isn't right": long required
+    sets status = reopened
+    also to state assigned_to
+
+  form close "Close" -> fault
+    only if status = fixed
+    notes "Notes": long
+    sets status = closed
+    also to state assigned_to
+
+kind panel
+  form send-here "Send a message" -> here
+    message "Message": long required
+    colour "Colour": choice Red | Green | Amber | White
+    flash "Flash": choice No | Yes
+    scroll "Scroll": choice No | Yes
+    sets status = sent
+    sets showing = $message
+
+  form answer "The panel answered" -> here
+    answer "Answer": choice shown | error | garbled required
+    detail "Detail": text
+    sets status = $answer
+
+kind fault
+  form fixed "Fixed" -> here
+    only if status = assigned
+    notes "What was done": long required
+    sets status = fixed
+    also to state assigned_to

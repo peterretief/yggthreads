@@ -559,6 +559,11 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 		if at == "" {
 			return nil, errors.New("not at the top")
 		}
+		for k, v := range f.OnlyIf {
+			if !Allowed(v, t.state[name][k]) {
+				return nil, fmt.Errorf("%s isn't %s", name, strings.ReplaceAll(v, "|", " or "))
+			}
+		}
 	default:
 		return nil, fmt.Errorf("form %q: target %q", f.Name, f.Target)
 	}

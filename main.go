@@ -3,7 +3,7 @@
 // at the level above, written once and never changed; an index built from
 // the entries makes any name, and everything under it, quick to search.
 //
-//	yggthreads seed  [-dir DIR] [-patients N] [-projects N]   the examples
+//	yggthreads seed  [-dir DIR] [-examples LIST] [-patients N] [-projects N] [-days N]   the examples
 //	yggthreads serve [-dir DIR] [-listen ADDR]  the page, on this machine
 //	yggthreads serve -keep PEERS   ... and keep the threads in yggstore
 //	yggthreads restore -keep PEERS  get the threads back from yggstore
@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -29,8 +30,11 @@ var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)
 
-  yggthreads seed  [-dir DIR] [-patients N] [-projects N]   make the examples:
-                   a hospital (x) and a building company (bco)
+  yggthreads seed  [-dir DIR] [-examples hospital,building,signs]
+                   [-patients N] [-projects N] [-days N]   make the examples:
+                   a hospital (x), a building company (bco), and a signs
+                   network (signs) with N days of messages; into a tree
+                   that has others already, too
   yggthreads serve [-dir DIR] [-listen ADDR]  open it in a browser
                    [-keep PEERS]  and keep the threads in yggstore, through
                    the yggstore program, PEERS being the group's peer list
@@ -50,6 +54,8 @@ func main() {
 	dir := fs.String("dir", "data", "the tree's folder")
 	patients := fs.Int("patients", 200, "seed: how many patients to admit")
 	projects := fs.Int("projects", 2, "seed: how many building projects")
+	days := fs.Int("days", 30, "seed: days of messages to the signs")
+	examples := fs.String("examples", "hospital,building,signs", "seed: which examples to make")
 	listen := fs.String("listen", "127.0.0.1:7600", "serve: where the page is")
 	appsDir := fs.String("apps", "apps", "the folder of .forms files")
 	out := fs.String("out", "work.jsonl", "workload: where to write it")
@@ -85,13 +91,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "yggthreads: -keep PEERS is needed: the group's peer list")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1], t, k, *every, *patients, *projects, *listen); err != nil {
+	if err := run(os.Args[1], t, k, *every, seeds{*examples, *patients, *projects, *days}, *listen); err != nil {
 		fmt.Fprintln(os.Stderr, "yggthreads:", err)
 		os.Exit(1)
 	}
 }
 
-func run(cmd string, t *Tree, k *Keeper, every time.Duration, patients, projects int, listen string) error {
+// seeds are which examples seed makes, and how big.
+type seeds struct {
+	examples                 string
+	patients, projects, days int
+}
+
+func run(cmd string, t *Tree, k *Keeper, every time.Duration, sd seeds, listen string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
@@ -120,22 +132,34 @@ func run(cmd string, t *Tree, k *Keeper, every time.Duration, patients, projects
 		fmt.Printf("%d entries back from yggstore into %s, in %v\n", n, t.Root, time.Since(start).Round(time.Millisecond))
 		return nil
 	case "seed":
-		if es, _ := os.ReadDir(t.Root); len(es) > 0 {
-			return fmt.Errorf("%s isn't empty; seed starts a new tree", t.Root)
-		}
 		if err := os.MkdirAll(t.Root, 0o750); err != nil {
 			return err
 		}
+		// Into a tree with names already: what's there is read first, so
+		// the forms know it (a top name taken already is refused).
+		if err := t.Walk(func(Entry) error { return nil }); err != nil {
+			return err
+		}
 		start := time.Now()
-		n, err := Seed(t, patients)
-		if err != nil {
-			return err
+		n := 0
+		for _, ex := range strings.Split(sd.examples, ",") {
+			var m int
+			var err error
+			switch strings.TrimSpace(ex) {
+			case "hospital":
+				m, err = Seed(t, sd.patients)
+			case "building":
+				m, err = SeedBuilding(t, sd.projects)
+			case "signs":
+				m, err = SeedSigns(t, sd.days)
+			default:
+				err = fmt.Errorf("no example %q: hospital, building or signs", ex)
+			}
+			n += m
+			if err != nil {
+				return err
+			}
 		}
-		m, err := SeedBuilding(t, projects)
-		if err != nil {
-			return err
-		}
-		n += m
 		fmt.Printf("%d entries in %s, in %v\n", n, t.Root, time.Since(start).Round(time.Millisecond))
 		return nil
 	case "serve":

@@ -292,3 +292,75 @@ func TestThreadFile(t *testing.T) {
 		t.Fatalf("new name: %+v %v", n, err)
 	}
 }
+
+func TestSigns(t *testing.T) {
+	dir := t.TempDir()
+	tr := testTree(t, dir)
+	n, err := SeedSigns(tr, 10)
+	if err != nil || n < 200 {
+		t.Fatalf("seed: %d %v", n, err)
+	}
+	ix, built, err := Build(filepath.Join(dir, "ix.sqlite"), tr)
+	if err != nil || built != n {
+		t.Fatalf("index: %d of %d, %v", built, n, err)
+	}
+	defer ix.Close()
+	now := time.Now()
+	gate, p1 := "signs.greenfield.gate.board", "signs.northline.central.p1"
+	msg := map[string]string{"message": "Test"}
+
+	// A sign's user sends to their sign, and only theirs.
+	if _, err := tr.Submit(gate, "send-here", "", msg, "Secretary Smith", now); err != nil {
+		t.Fatal(err)
+	}
+	if st := tr.State(gate); st["status"] != "sent" || st["showing"] != "Test" {
+		t.Fatalf("after sending: %v", st)
+	}
+	if _, err := tr.Submit(p1, "send-panel", "panel-1", msg, "Secretary Smith", now); err == nil {
+		t.Fatal("the school's secretary sent to the station's sign")
+	}
+	// The site's box records what the sign answered.
+	if _, err := tr.Submit(gate, "answer", "", map[string]string{"answer": "shown"}, "YggSign box Greenfield", now); err != nil {
+		t.Fatal(err)
+	}
+	if tr.State(gate)["status"] != "shown" {
+		t.Fatal("answer not kept")
+	}
+	if _, err := tr.Submit(p1+".panel-1", "answer", "", map[string]string{"answer": "shown"}, "YggSign box Greenfield", now); err == nil {
+		t.Fatal("the school's box answered for the station's sign")
+	}
+	// A technician fixes faults, and doesn't send messages.
+	if _, err := tr.Submit(gate, "send-here", "", msg, "Technician Mokoena", now); err == nil {
+		t.Fatal("a technician sent a message")
+	}
+	if _, err := tr.Submit(gate, "report-fault", "f-9", map[string]string{"what": "Dark", "severity": "Dark"}, "Principal Naidoo", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Submit(gate+".f-9", "fixed", "", map[string]string{"notes": "x"}, "Technician Mokoena", now); err == nil {
+		t.Fatal("fixed before it was assigned")
+	}
+	es, err := tr.Submit(gate, "assign", "f-9", map[string]string{"technician": "signs.tech-mokoena"}, "Signage admin Dlamini", now)
+	if err != nil || len(es) != 2 || es[1].Node != "signs.tech-mokoena" {
+		t.Fatalf("assign: %v %v", es, err)
+	}
+	if _, err := tr.Submit(gate+".f-9", "fixed", "", map[string]string{"notes": "New fuse"}, "Technician Mokoena", now); err != nil {
+		t.Fatal(err)
+	}
+	// Routes come and go ("none" takes one away).
+	if _, err := tr.Submit(gate, "add-route", "", map[string]string{"via": "ws"}, "Principal Naidoo", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Submit(gate, "remove-route", "", map[string]string{"via": "serial"}, "Principal Naidoo", now); err != nil {
+		t.Fatal(err)
+	}
+	if st := tr.State(gate); st["route:ws"] != "on" || st["route:serial"] != "" {
+		t.Fatalf("routes: %v", st)
+	}
+	// Searching one station's messages.
+	if _, total, err := ix.Search(Query{Under: "signs.northline", Words: "harbour"}); err != nil || total == 0 {
+		t.Fatalf("search: %d %v", total, err)
+	}
+	if _, total, _ := ix.Search(Query{Under: "signs.greenfield", Words: "harbour"}); total != 0 {
+		t.Fatalf("the school's signs have %d train messages", total)
+	}
+}
