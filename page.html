@@ -150,6 +150,11 @@ async function api(path, body) {
 async function stats() {
   const s = await api("/api/stats");
   $("stats").textContent = s.entries.toLocaleString() + " entries · index built from them in " + s.build_ms + " ms at start";
+  const k = s.kept;
+  if (k && k.on) {
+    $("stats").textContent += " · kept in yggstore: " + k.batches + (k.batches == 1 ? " batch" : " batches") +
+      (k.waiting ? ", " + k.waiting + " waiting" : ", nothing waiting") + (k.error ? " (couldn't store: " + k.error + ")" : "");
+  }
   const sel = $("sform"), cur = sel.value;
   sel.replaceChildren(el("option", { value: "", textContent: "any form" }),
     ...Object.entries(s.forms).sort((a, b) => a[1].localeCompare(b[1])).map(([n, t]) => el("option", { value: n, textContent: t })));

@@ -58,7 +58,7 @@ func info(t *Tree, ix *Index, name string) childInfo {
 		Totals: ix.Totals(name), Counts: ix.Counts(name)}
 }
 
-func handler(t *Tree, ix *Index, built int, buildTime time.Duration) http.Handler {
+func handler(t *Tree, ix *Index, built int, buildTime time.Duration, k *Keeper) http.Handler {
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any, err error) {
 		w.Header().Set("Content-Type", "application/json")
@@ -213,7 +213,7 @@ func handler(t *Tree, ix *Index, built int, buildTime time.Duration) http.Handle
 	})
 
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"entries": ix.Count(), "built_from": built, "build_ms": buildTime.Milliseconds(), "forms": ix.Forms()}, nil)
+		reply(w, map[string]any{"entries": ix.Count(), "built_from": built, "build_ms": buildTime.Milliseconds(), "forms": ix.Forms(), "kept": k.Status()}, nil)
 	})
 	return mux
 }

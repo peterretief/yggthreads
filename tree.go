@@ -113,6 +113,8 @@ type Tree struct {
 	apps  map[string]string // top name -> app
 	nodes map[string]Node   // name -> what it is, from the entry that made it
 	ids   map[string]bool   // every entry ID in the tree (Take skips those)
+
+	outbox bool // kept in yggstore: each entry goes to the outbox too (keep.go)
 }
 
 // threadFile is the name of every name's thread.
@@ -695,8 +697,14 @@ func newID(now time.Time) string {
 
 // write adds an entry to the end of its name's thread (making the name's
 // folder if it's new) as one line, in one write. Nothing before it is
-// ever touched.
+// ever touched. When the tree is kept in yggstore, the entry goes to the
+// outbox first, so none in a thread is ever left out of yggstore.
 func (t *Tree) write(e Entry) error {
+	if t.outbox {
+		if err := t.toOutbox(e); err != nil {
+			return err
+		}
+	}
 	d := t.dir(e.Node)
 	if err := os.MkdirAll(d, 0o750); err != nil {
 		return err
@@ -705,24 +713,7 @@ func (t *Tree) write(e Entry) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(d, threadFile), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o640)
-	if err != nil {
-		return err
-	}
-	// A line cut short by a stop mid-write is skipped when read; start on
-	// a fresh line so it doesn't take this one with it.
-	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
-		last := []byte{'\n'}
-		f.ReadAt(last, fi.Size()-1)
-		if last[0] != '\n' {
-			b = append([]byte{'\n'}, b...)
-		}
-	}
-	_, err = f.Write(append(b, '\n'))
-	if err2 := f.Close(); err == nil {
-		err = err2
-	}
-	return err
+	return appendLine(filepath.Join(d, threadFile), b)
 }
 
 func orTop(name string) string {

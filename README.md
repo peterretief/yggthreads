@@ -69,6 +69,33 @@ data/_index.sqlite  the search index (SQLite FTS5), built again at start
 - **Searching under a name** is a range on the name (`x.y` to `x.y/`), so
   it stays fast however deep the tree goes.
 
+## Kept in yggstore
+
+```
+yggthreads serve -keep peers.json      keep the threads in yggstore as well
+yggthreads keep -keep peers.json       store what's waiting, now
+yggthreads restore -keep peers.json -dir NEW   get every thread back
+```
+
+The box keeps its readable threads and index, so it stays fast and works
+offline. yggstore keeps the lasting copy: encrypted and split across the
+group's machines, through the `yggstore` program (`put`, `get`, `rm`).
+
+- Every entry goes to its top name's outbox (`_outbox/x.jsonl`) before its
+  thread. About every minute (`-every`), each outbox is stored as one batch
+  and its stub kept in `_kept/x/`.
+- While the machines can't be reached, entries wait in the outbox, and the
+  page says how many. They're stored when the machines are back.
+- Past 32 batches (`-max-batches`), a top name's batches are merged into
+  one and the old ones removed, so a restore fetches only a few items.
+- **The stubs in `_kept` are the keys.** With them and the group's machines,
+  a new or wiped box gets every thread back. Without them, the parts can't
+  be read. They're small (160 KB for 1,773 entries); keep a copy off the
+  box.
+
+Tried on six local nodes: 1,773 entries restored exactly, with two of the
+six nodes down.
+
 ## Measured
 
 On the desktop, 2,000 patients (21,349 entries): seed 3.6 s, index built
