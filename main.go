@@ -26,15 +26,16 @@ import (
 	"time"
 )
 
-//go:embed page.html
+//go:embed page.html labels.html
 var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)
 
-  yggthreads seed  [-dir DIR] [-examples hospital,building,signs]
+  yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental]
                    [-patients N] [-projects N] [-days N]   make the examples:
-                   a hospital (x), a building company (bco), and a signs
-                   network (signs) with N days of messages; into a tree
+                   a hospital (x), a building company (bco), a signs
+                   network (signs) with N days of messages, and a tool and
+                   PC rental company (eh) with 4N days of hires; into a tree
                    that has others already, too
   yggthreads serve [-dir DIR] [-listen ADDR]  open it in a browser
                    [-keep PEERS]  and keep the threads in yggstore, through
@@ -56,7 +57,7 @@ func main() {
 	patients := fs.Int("patients", 200, "seed: how many patients to admit")
 	projects := fs.Int("projects", 2, "seed: how many building projects")
 	days := fs.Int("days", 30, "seed: days of messages to the signs")
-	examples := fs.String("examples", "hospital,building,signs", "seed: which examples to make")
+	examples := fs.String("examples", "hospital,building,signs,rental", "seed: which examples to make")
 	listen := fs.String("listen", "127.0.0.1:7600", "serve: where the page is")
 	appsDir := fs.String("apps", "apps", "the folder of .forms files")
 	out := fs.String("out", "work.jsonl", "workload: where to write it")
@@ -153,8 +154,10 @@ func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, sd
 				m, err = SeedBuilding(t, sd.projects)
 			case "signs":
 				m, err = SeedSigns(t, sd.days)
+			case "rental":
+				m, err = SeedRental(t, sd.days*4)
 			default:
-				err = fmt.Errorf("no example %q: hospital, building or signs", ex)
+				err = fmt.Errorf("no example %q: hospital, building, signs or rental", ex)
 			}
 			n += m
 			if err != nil {
@@ -164,8 +167,9 @@ func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, sd
 		fmt.Printf("%d entries in %s, in %v\n", n, t.Root, time.Since(start).Round(time.Millisecond))
 		return nil
 	case "serve":
-		if _, err := os.Stat(t.Root); err != nil {
-			return errors.New("no tree yet: yggthreads seed makes the example")
+		// A new, empty tree is fine: the page's top forms start an app.
+		if err := os.MkdirAll(t.Root, 0o750); err != nil {
+			return err
 		}
 		start := time.Now()
 		ix, n, err := threads.Build(filepath.Join(t.Root, "_index.sqlite"), t)

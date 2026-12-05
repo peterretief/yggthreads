@@ -61,6 +61,40 @@ electronic signs yggsigns runs, with each sign's history as its thread.
   school, a rail operator, a municipality, a pharmacy) and a month of
   messages, answers and faults.
 
+The fourth example is an equipment rental company, `eh` (`apps/rental.forms`):
+tools and PC equipment, each item with a barcode label.
+
+| At | Forms processed there | Make or write into |
+|---|---|---|
+| the top | Start a rental company | `eh` |
+| `eh` | Open a branch, Add a customer | `eh.north`, `eh.c-001` |
+| `eh.north` | Add an item (with its barcode) | `eh.north.i100001` |
+| `...i100001` | Rent out, Check in, Wipe data, Safety check, Send for repair, Back from repair, Count (stock take), New label, Write off | the item itself |
+| `eh.c-001` | Note | the customer |
+
+- **The item's thread is its whole life**, and its state is where it is
+  now: in, out (to whom, due when), in repair, written off. Each branch
+  counts its stock by state, and the money adds up the tree: what the
+  stock cost, what it earned, repairs.
+- **Rent out and Check in go into the customer's thread too**, so a
+  customer's page shows what they have now and everything they've hired.
+- **Barcodes:** a `barcode` field is what's on the label. No two names under
+  one top name may have the same one; New label replaces it.
+- **Scanning:** every page of the company has a scan box. A USB or Bluetooth
+  scanner types the code and presses Enter: the item opens. Or choose a form
+  under "Then", fill its boxes once, and scan item after item: rent five
+  laptops to one customer, check a returned order in, or count stock (the
+  box then lists what's still to scan here). Phones and Macs whose browser
+  reads barcodes (Chrome on Android, Safari) get a Camera button; the camera
+  needs the page on https or 127.0.0.1.
+- **Labels:** Print labels gives A4 sheets of 3 × 8 labels (70 × 37 mm),
+  Code 128, for everything at or under the page you're on.
+- `yggthreads seed -examples rental -days 30` makes two branches, 176 items,
+  16 customers and 120 days of hires (four times -days).
+
+Not in it yet: moving an item to another branch, invoices, overdue
+reminders by mail, one contract for several items.
+
 Only the top has a form to start with. A form that makes a name gives it
 its own forms (`gives`), so the whole shape is set once, in `seed.go`.
 

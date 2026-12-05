@@ -27,8 +27,10 @@ package threads
 // A form line ends with -> new KIND (it makes a child of that kind), -> KIND
 // (it's for a child of that kind already there) or -> here (the name it's
 // processed at). Under it, a line NAME "Title": TYPE is a field, where TYPE
-// is text, long, number, time, choice A | B, or ref KIND, followed by any
-// of required and total. The other lines are:
+// is text, long, number, time, barcode, choice A | B, or ref KIND, followed
+// by any of required and total. A barcode is what's printed on the thing's
+// label: no two names under one top name may have the same one, and
+// scanning it finds the name (Tree.Find). The other lines are:
 //
 //	title from FIELD          the new name's title
 //	one at a time: K = V      new: not while another child has K = V
@@ -276,7 +278,7 @@ func formOption(f *Form, line string) error {
 		}
 		w := strings.Fields(spec)
 		switch w[0] {
-		case "text", "long", "number", "time":
+		case "text", "long", "number", "time", "barcode":
 			fd.Type = w[0]
 			w = w[1:]
 		case "ref":
@@ -286,7 +288,7 @@ func formOption(f *Form, line string) error {
 			fd.Type, fd.Kind = "ref", w[1]
 			w = w[2:]
 		default:
-			return fmt.Errorf("field %s: %q isn't a type (text, long, number, time, choice A | B, ref KIND)", fd.Name, w[0])
+			return fmt.Errorf("field %s: %q isn't a type (text, long, number, time, barcode, choice A | B, ref KIND)", fd.Name, w[0])
 		}
 		for _, x := range w {
 			switch x {

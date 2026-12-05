@@ -38,7 +38,7 @@ var labelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 type Field struct {
 	Name     string   `json:"name"`
 	Title    string   `json:"title"`
-	Type     string   `json:"type,omitempty"` // text, long, number, choice, time, ref
+	Type     string   `json:"type,omitempty"` // text, long, number, choice, time, ref, barcode
 	Required bool     `json:"required,omitempty"`
 	Choices  []string `json:"choices,omitempty"`
 	Total    bool     `json:"total,omitempty"` // number: added up the tree (costs, quantities)
@@ -114,6 +114,8 @@ type Tree struct {
 	apps  map[string]string // top name -> app
 	nodes map[string]Node   // name -> what it is, from the entry that made it
 	ids   map[string]bool   // every entry ID in the tree (Take skips those)
+	codes map[string]string // top name + " " + barcode -> the name it's on
+	coded map[string]string // name -> its barcode now
 
 	outbox bool // kept in yggstore: each entry goes to the outbox too (keep.go)
 }
@@ -386,6 +388,8 @@ func (t *Tree) apply(e Entry) {
 		t.apps = map[string]string{}
 		t.nodes = map[string]Node{}
 		t.ids = map[string]bool{}
+		t.codes = map[string]string{}
+		t.coded = map[string]string{}
 	}
 	if e.ID != "" {
 		t.ids[e.ID] = true
@@ -396,6 +400,9 @@ func (t *Tree) apply(e Entry) {
 	}
 	if e.App != "" {
 		t.apps[e.Node] = e.App
+	}
+	if e.Link == "" {
+		t.label(e)
 	}
 	if len(e.Sets) == 0 {
 		return
@@ -413,6 +420,127 @@ func (t *Tree) apply(e Entry) {
 		}
 	}
 }
+
+// barcodeFields are the barcode fields of an app's form, by the form's name.
+func (a *App) barcodeFields(form string) []string {
+	var out []string
+	look := func(fs []Form) {
+		for _, f := range fs {
+			if f.Name != form {
+				continue
+			}
+			for _, fd := range f.Fields {
+				if fd.Type == "barcode" {
+					out = append(out, fd.Name)
+				}
+			}
+		}
+	}
+	look(a.Top)
+	for _, fs := range a.Kinds {
+		look(fs)
+	}
+	return out
+}
+
+// label notes the barcode an entry puts on its name, if its form has one:
+// a new one replaces the name's old one (a label printed again).
+func (t *Tree) label(e Entry) {
+	appName := e.App
+	if appName == "" {
+		appName = t.apps[Top(e.Node)]
+	}
+	a := t.Apps[appName]
+	if a == nil {
+		return
+	}
+	for _, f := range a.barcodeFields(e.Form) {
+		code := e.Fields[f]
+		if code == "" {
+			continue
+		}
+		top := Top(e.Node)
+		if old, ok := t.coded[e.Node]; ok && t.codes[top+" "+old] == e.Node {
+			delete(t.codes, top+" "+old)
+		}
+		t.codes[top+" "+code] = e.Node
+		t.coded[e.Node] = code
+	}
+}
+
+// Find gives the name a barcode is on, under the top name top.
+func (t *Tree) Find(top, code string) (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n, ok := t.codes[Top(top)+" "+strings.TrimSpace(code)]
+	return n, ok
+}
+
+// Barcode gives a name's barcode now, if it has one.
+func (t *Tree) Barcode(name string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.coded[name]
+}
+
+// Labelled are the names at or under a name that have a barcode, and
+// their barcodes, in name order.
+func (t *Tree) Labelled(under string) [][2]string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out [][2]string
+	for n, c := range t.coded {
+		if under == "" || n == under || strings.HasPrefix(n, under+".") {
+			out = append(out, [2]string{n, c})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	return out
+}
+
+// ScanForms are the forms that can be processed at a name found by its
+// barcode: the "-> here" forms of every kind of the app that has a
+// barcode field (the kinds whose names wear a label).
+func (a *App) ScanForms() []Form {
+	coded := map[string]bool{}
+	look := func(kind string, fs []Form) {
+		for _, f := range fs {
+			for _, fd := range f.Fields {
+				if fd.Type != "barcode" {
+					continue
+				}
+				switch f.Target {
+				case "new", "child":
+					coded[f.Label] = true
+				case "self":
+					coded[kind] = true
+				}
+			}
+		}
+	}
+	look("", a.Top)
+	for k, fs := range a.Kinds {
+		look(k, fs)
+	}
+	var out []Form
+	seen := map[string]bool{}
+	kinds := make([]string, 0, len(coded))
+	for k := range coded {
+		kinds = append(kinds, k)
+	}
+	sort.Strings(kinds)
+	for _, k := range kinds {
+		for _, f := range a.Kinds[k] {
+			if f.Target == "self" && !f.Roles && !seen[f.Name] {
+				seen[f.Name] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+var barcodeRE = regexp.MustCompile(`^[!-~]{1,64}$`)
 
 // Walk reads every entry in the tree, a name's oldest first, works out
 // each name's state from them, and gives each to fn (for the index).
@@ -508,6 +636,10 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 			if _, err := time.ParseInLocation("2006-01-02T15:04", v, time.Local); err != nil {
 				return nil, fmt.Errorf("%s: a date and time, please", fd.Title)
 			}
+		case "barcode":
+			if !barcodeRE.MatchString(v) {
+				return nil, fmt.Errorf("%s: up to 64 letters, digits or signs, no spaces", fd.Title)
+			}
 		case "ref":
 			if t.KindOf(v) != fd.Kind || Top(v) != Top(Child(at, "x")) {
 				return nil, fmt.Errorf("%s: pick a %s", fd.Title, fd.Kind)
@@ -525,6 +657,13 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 			return nil, fmt.Errorf("%q can't be a name: letters, digits and - only", target)
 		}
 		name = Child(at, label)
+	}
+	for _, fd := range f.Fields {
+		if v := clean[fd.Name]; fd.Type == "barcode" && v != "" {
+			if other, ok := t.codes[Top(name)+" "+v]; ok && other != name {
+				return nil, fmt.Errorf("%s %s is on %s (%s) already", fd.Title, v, t.nodes[other].Title, other)
+			}
+		}
 	}
 	var app string // a new top name's app
 	switch f.Target {
@@ -562,8 +701,11 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 			return nil, errors.New("not at the top")
 		}
 		for k, v := range f.OnlyIf {
-			if !Allowed(v, t.state[name][k]) {
-				return nil, fmt.Errorf("%s isn't %s", name, strings.ReplaceAll(v, "|", " or "))
+			if now := t.state[name][k]; !Allowed(v, now) {
+				if now == "" {
+					now = "not set"
+				}
+				return nil, fmt.Errorf("%s is %s, not %s", t.nodes[name].Title, now, strings.ReplaceAll(v, "|", " or "))
 			}
 		}
 	default:

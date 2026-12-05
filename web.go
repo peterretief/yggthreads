@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/peterretief/yggthreads/threads"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,10 +24,12 @@ type childInfo struct {
 	Kind   string             `json:"kind"`
 	Title  string             `json:"title"`
 	State  map[string]string  `json:"state"`
-	Under  int                `json:"under"`  // names one level below it
-	Now    []string           `json:"now"`    // who's in it: its children in a one-at-a-time state
-	Totals map[string]float64 `json:"totals"` // its numbers and those below it, added up
-	Counts []threads.Count    `json:"counts"` // names below it, by kind and status
+	Under  int                `json:"under"`           // names one level below it
+	Now    []string           `json:"now"`             // who's in it: its children in a one-at-a-time state
+	Totals map[string]float64 `json:"totals"`          // its numbers and those below it, added up
+	Counts []threads.Count    `json:"counts"`          // names below it, by kind and status
+	Code   string             `json:"code,omitempty"`  // its barcode
+	Names  map[string]string  `json:"names,omitempty"` // titles of the names its state holds (a customer)
 }
 
 // now is who a name holds at the moment: its children in a state its forms
@@ -46,6 +50,47 @@ func now(t *threads.Tree, name string) []string {
 	return out
 }
 
+// names are the titles of the names a state holds (customer = eh.c-016).
+func names(t *threads.Tree, st map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, v := range st {
+		nameOf(t, v, out)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// nameOf puts v's title in out, if v is a name (with a dot) in the tree.
+func nameOf(t *threads.Tree, v string, out map[string]string) {
+	if _, ok := out[v]; ok || !strings.Contains(v, ".") || !threads.ValidName(v) || !t.Exists(v) {
+		return
+	}
+	n, _ := t.Node(v)
+	out[v] = n.Title
+}
+
+// entryNames are the titles of the names entries mention: in their
+// fields, what they set, and what a copy is about.
+func entryNames(t *threads.Tree, es []threads.Entry, out map[string]string) map[string]string {
+	if out == nil {
+		out = map[string]string{}
+	}
+	for _, e := range es {
+		for _, v := range e.Fields {
+			nameOf(t, v, out)
+		}
+		for _, v := range e.Sets {
+			nameOf(t, v, out)
+		}
+		if e.Link != "" {
+			nameOf(t, e.Link, out)
+		}
+	}
+	return out
+}
+
 func info(t *threads.Tree, ix *threads.Index, name string) childInfo {
 	n, _ := t.Node(name)
 	st := t.State(name)
@@ -56,7 +101,7 @@ func info(t *threads.Tree, ix *threads.Index, name string) childInfo {
 	}
 	return childInfo{Name: name, Label: n.Label, Kind: n.Kind, Title: n.Title,
 		State: st, Under: len(t.Children(name)), Now: now(t, name),
-		Totals: ix.Totals(name), Counts: ix.Counts(name)}
+		Totals: ix.Totals(name), Counts: ix.Counts(name), Code: t.Barcode(name), Names: names(t, st)}
 }
 
 func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Duration, k *threads.Keeper) http.Handler {
@@ -118,8 +163,12 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		}
 		// ref fields: the names they can pick; copies: the live status of
 		// what they're about.
+		scan := []threads.Form{}
+		if a := t.AppOf(name); a != nil {
+			scan = a.ScanForms()
+		}
 		refs := map[string][]map[string]string{}
-		for _, f := range forms {
+		for _, f := range append(slices.Clone(forms), scan...) {
 			for _, fd := range f.Fields {
 				if fd.Type == "ref" && refs[fd.Kind] == nil {
 					refs[fd.Kind] = []map[string]string{}
@@ -130,10 +179,16 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 				}
 			}
 		}
-		links := map[string]map[string]string{}
+		// with: whether it's this name's now (its customer, who it's assigned to).
+		links := map[string]map[string]any{}
 		for _, e := range entries {
 			if e.Link != "" && links[e.Link] == nil {
-				links[e.Link] = map[string]string{"status": t.State(e.Link)["status"]}
+				st := t.State(e.Link)
+				with := false
+				for _, v := range st {
+					with = with || v == name
+				}
+				links[e.Link] = map[string]any{"status": st["status"], "with": with}
 			}
 		}
 		// Who has a role here (given at this name).
@@ -151,7 +206,7 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		me := info(t, ix, name)
 		reply(w, map[string]any{"node": n, "state": me.State, "children": kids, "forms": forms, "entries": entries,
 			"refs": refs, "links": links, "people": people, "totals": me.Totals, "counts": me.Counts,
-			"app": t.AppOf(name).Title}, nil)
+			"app": t.AppOf(name).Title, "code": me.Code, "names": entryNames(t, entries, maps.Clone(me.Names)), "scan": scan}, nil)
 	})
 
 	mux.HandleFunc("POST /api/submit", func(w http.ResponseWriter, r *http.Request) {
@@ -210,7 +265,55 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		if es == nil {
 			es = []threads.Entry{}
 		}
-		reply(w, map[string]any{"entries": es, "total": total, "ms": float64(time.Since(start).Microseconds()) / 1000}, err)
+		reply(w, map[string]any{"entries": es, "total": total, "ms": float64(time.Since(start).Microseconds()) / 1000, "names": entryNames(t, es, nil)}, err)
+	})
+
+	// A barcode scanned: the name it's on, under the top name of where
+	// the person is, or anywhere they have a role.
+	mux.HandleFunc("GET /api/scan", func(w http.ResponseWriter, r *http.Request) {
+		v := r.URL.Query()
+		as, at, code := strings.TrimSpace(v.Get("as")), v.Get("at"), strings.TrimSpace(v.Get("code"))
+		tops := []string{threads.Top(at)}
+		if at == "" {
+			tops = t.Places(as)
+		}
+		for _, top := range tops {
+			if name, ok := t.Find(top, code); ok && t.Can(as, "read", name) {
+				reply(w, info(t, ix, name), nil)
+				return
+			}
+		}
+		reply(w, nil, fmt.Errorf("nothing you can see has the barcode %s", code))
+	})
+
+	// Labels to print: every name at or under one that has a barcode.
+	mux.HandleFunc("GET /api/labels", func(w http.ResponseWriter, r *http.Request) {
+		v := r.URL.Query()
+		as, under := strings.TrimSpace(v.Get("as")), v.Get("under")
+		if !t.Can(as, "read", under) {
+			reply(w, nil, fmt.Errorf("%s has no role at %s or above it", orSomeone(as), under))
+			return
+		}
+		type label struct {
+			Name  string `json:"name"`
+			Title string `json:"title"`
+			Code  string `json:"code"`
+			Where string `json:"where"`
+		}
+		out := []label{}
+		for _, nc := range t.Labelled(under) {
+			n, _ := t.Node(nc[0])
+			p, _ := t.Node(threads.Parent(nc[0]))
+			out = append(out, label{nc[0], n.Title, nc[1], p.Title})
+		}
+		top, _ := t.Node(threads.Top(under))
+		reply(w, map[string]any{"labels": out, "company": top.Title}, nil)
+	})
+	mux.HandleFunc("GET /labels", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := files.ReadFile("labels.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+		w.Write(b)
 	})
 
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {

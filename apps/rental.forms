@@ -1,0 +1,118 @@
+# An equipment rental company: tools and PC equipment, every item with a
+# barcode label. company > branch > item, and customers beside the branches.
+#
+# An item's thread is its whole life: bought, every rental and check-in,
+# repairs, data wipes, stock takes, written off. Its state says where it is
+# now (in, out, in repair, written off), so each branch counts its stock by
+# state, and the money adds up: what the stock cost, what it earned.
+# Renting out and checking in also go into the customer's thread, so a
+# customer's page shows what they have out now and everything they've hired.
+#
+# Scanning: on any page of the company, scan a label to open the item, or
+# pick a form ("Rent out", "Check in", "Count") and scan item after item.
+
+app rental "Equipment rental"
+
+role owner: process everywhere, read, give roles
+role manager: process at company branch customer item, read, give roles
+role counter: process at company branch customer item, read
+role workshop: process at item, read
+role viewer: read
+
+top form start-rental "Start a rental company" -> new company
+  title from company
+  company "Company name": text required
+
+kind company
+  form open-branch "Open a branch" -> new branch
+    title from branch
+    branch "Branch": text required
+    address "Address": long
+    phone "Phone": text
+
+  form add-customer "Add a customer" -> new customer
+    title from name
+    name "Name": text required
+    type "Customer is": choice Person | Business required
+    id_number "ID or company registration": text
+    phone "Phone": text required
+    email "Email": text
+    address "Address": long
+    terms "Pays": choice Cash or card | On account required
+
+kind customer
+  form note "Note" -> here
+    note "Note": long required
+
+kind branch
+  form add-item "Add an item" -> new item
+    title from name
+    barcode "Barcode": barcode required
+    name "Item": text required
+    category "Category": choice Power tools | Hand tools | Garden | Ladders and access | Concrete and compaction | Generators and pumps | Laptops | Desktops | Monitors | Projectors and screens | Printers | Networking | Audio and video required
+    make "Make and model": text
+    serial "Serial number": text
+    day_rate "Day rate (R)": number required
+    deposit "Deposit (R)": number
+    cost "Bought for (R)": number total
+    sets status = in
+
+kind item
+  form rent "Rent out" -> here
+    only if status = in
+    customer "Customer": ref customer required
+    due "Due back": time required
+    deposit_taken "Deposit taken (R)": number
+    contract "Contract number": text
+    notes "Notes": long
+    sets status = out
+    sets customer = $customer
+    sets due = $due
+    also to customer
+
+  form check-in "Check in" -> here
+    only if status = out
+    condition "Came back": choice Good | Needs cleaning | Damaged | Parts missing required
+    charged "Rental charged (R)": number required total
+    extra "Extra charges (R)": number total
+    notes "Notes": long
+    sets status = in
+    sets customer = none
+    sets due = none
+    also to state customer
+
+  form wipe "Wipe data" -> here
+    only if status = in
+    how "How": choice Factory reset | Reinstalled from image | Secure erase required
+    notes "Notes": long
+
+  form test "Safety check" -> here
+    only if status = in
+    result "Result": choice Passed | Failed required
+    notes "Notes": long
+    sets checked = $result
+
+  form repair "Send for repair" -> here
+    only if status = in
+    fault "What's wrong": long required
+    sets status = in repair
+
+  form repaired "Back from repair" -> here
+    only if status = in repair
+    work "Work done": long required
+    repair_cost "Repair cost (R)": number total
+    sets status = in
+
+  form count "Count (stock take)" -> here
+    stocktake "Stock take": text required
+    found "Found": choice On the shelf | In the workshop | In the yard | Out with a customer
+    sets counted = $stocktake
+
+  form relabel "New label" -> here
+    barcode "New barcode": barcode required
+
+  form write-off "Write off" -> here
+    only if status = in | in repair
+    reason "Why": choice Lost | Stolen | Beyond repair | Sold required
+    recovered "Recovered (R)": number total
+    sets status = written off

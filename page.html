@@ -57,6 +57,21 @@ h3 { font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(
 .kid .line { font-size:.8rem; color:var(--soft); margin-top:.2rem; }
 .kid .money { font-weight:600; color:var(--ink); }
 .badge.warn { color:var(--warn); }
+.scan { display:grid; gap:.6rem; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.75rem; margin-top:.75rem; }
+.scan .top { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+.scan #code { flex:1 1 14rem; font:1.05rem ui-monospace, monospace; letter-spacing:.04em; }
+.scan .then { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:end; }
+.scan .then .row label { display:block; font-size:.8rem; color:var(--soft); }
+.scan .then .row textarea { min-height:2.4rem; }
+.scan .log { list-style:none; margin:0; padding:0; max-height:12rem; overflow:auto; font-size:.9rem; }
+.scan .log li { padding:.2rem 0; border-top:1px solid var(--line); }
+.scan .log li.ok::before { content:"✓ "; color:var(--accent); font-weight:700; }
+.scan .log li.bad { color:var(--warn); }
+.scan .log li.bad::before { content:"✗ "; font-weight:700; }
+.scan .still { font-size:.9rem; color:var(--soft); }
+.scan .still b { color:var(--ink); }
+.scan video { width:100%; max-width:22rem; border-radius:8px; background:#000; }
+.kid .code { font:.75rem ui-monospace, monospace; color:var(--soft); }
 .about { font-family:ui-monospace, monospace; font-size:.8rem; }
 </style>
 </head>
@@ -76,6 +91,19 @@ h3 { font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(
     <button>Search</button>
   </form>
   <div class="results" id="results" hidden></div>
+
+  <form class="scan" id="scanbox" hidden autocomplete="off">
+    <div class="top">
+      <input id="code" placeholder="Scan or type a barcode, then Enter" aria-label="Barcode">
+      <button class="quiet" type="button" id="cam" hidden>Camera</button>
+      <label class="soft">Then <select id="then" aria-label="What each scan does"></select></label>
+      <a id="labels" href="/labels">Print labels</a>
+    </div>
+    <video id="camv" playsinline muted hidden></video>
+    <div class="then" id="thenfields"></div>
+    <div class="still" id="still"></div>
+    <ul class="log" id="scanlog"></ul>
+  </form>
 
   <div class="crumbs" id="crumbs"></div>
   <h2 id="title"></h2>
@@ -109,8 +137,8 @@ const me = () => $("me").value.trim();
 
 const when = s => new Date(s).toLocaleString(undefined, { day:"numeric", month:"short", hour:"2-digit", minute:"2-digit" });
 const link = name => el("a", { href: "#" + name, textContent: name || "top" });
-const OPEN = ["reported", "assigned", "reopened", "admitted", "fixed"];
-const isClosed = st => ["discharged", "closed"].includes(st.status);
+const OPEN = ["reported", "assigned", "reopened", "admitted", "fixed", "out", "in repair"];
+const isClosed = st => ["discharged", "closed", "written off"].includes(st.status);
 const money = v => Math.round(v).toLocaleString();
 const plural = k => k.endsWith("s") ? k : k + "s";
 // "snags: 3 assigned, 2 reported" from counts, open states first; kinds without a status as "64 units"
@@ -127,17 +155,31 @@ function countLine(counts, withPlain) {
   }
   return out;
 }
+// A state for people: "out", then "customer: Thandi Nkosi", "due: 8 Dec, 17:00";
+// a due time gone by while it's still out is overdue.
+const isTime = v => /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v);
+const nice = (v, names) => (names && names[v]) || (isTime(v) ? when(v) : v);
+function stateParts(st, names) {
+  const main = st.status ? [st.status] : Object.entries(st).filter(([k]) => k !== "assigned_to").map(([, v]) => nice(v, names));
+  if (st.assigned_to) main.push("with " + st.assigned_to);
+  const late = st.due && isTime(st.due) && new Date(st.due) < new Date() && !isClosed(st) && st.status !== "in";
+  if (late) main.push("overdue");
+  const more = st.status ? Object.entries(st).filter(([k]) => !["status", "assigned_to"].includes(k)).map(([k, v]) => k.replace(/_/g, " ") + ": " + nice(v, names)) : [];
+  return { main, more, late };
+}
 const totalLine = t => Object.entries(t || {}).map(([k, v]) => k + " " + money(v));
 
-function entryItem(e, showWhere) {
-  const fields = Object.entries(e.fields || {}).map(([k, v]) => el("div", { className: "f", textContent: k + ": " + v }));
+function entryItem(e, showWhere, names) {
+  names = names || node?.names;
+  const fields = Object.entries(e.fields || {}).map(([k, v]) => el("div", { className: "f", textContent: k.replace(/_/g, " ") + ": " + nice(v, names) }));
+  const sets = Object.values(e.sets || {}).filter(v => v !== "none").map(v => nice(v, names));
   return el("li", {},
     el("div", { className: "when", textContent: when(e.at) + " · " + e.by + " · from " + (e.from || "top") }),
     el("div", { className: "what" }, e.form_title, showWhere ? el("span", {}, " → ", el("a", { className: "where", href: "#" + e.node, textContent: e.node })) : null),
-    e.link ? el("div", { className: "f" }, "about ", el("a", { className: "about", href: "#" + e.link, textContent: e.link }),
-      node && node.links && node.links[e.link] && node.links[e.link].status ? el("span", {}, " now ", el("span", { className: "badge", textContent: node.links[e.link].status })) : null) : null,
+    e.link ? el("div", { className: "f" }, "about ", el("a", { className: "about", href: "#" + e.link, textContent: (names && names[e.link]) ? names[e.link] + " (" + e.link + ")" : e.link }),
+      node && node.links && node.links[e.link] && node.links[e.link].status && node.links[e.link].with ? el("span", {}, " now ", el("span", { className: "badge", textContent: node.links[e.link].status })) : null) : null,
     ...fields,
-    e.sets ? el("div", { className: "f" }, el("span", { className: "badge", textContent: Object.values(e.sets).join(", ") })) : null);
+    sets.length ? el("div", { className: "f" }, el("span", { className: "badge", textContent: sets.join(", ") })) : null);
 }
 
 async function api(path, body) {
@@ -175,18 +217,19 @@ async function show(name) {
   }
   const parts = name ? name.split(".") : [];
   $("crumbs").replaceChildren(link(""), ...parts.flatMap((p, i) => [" › ", link(parts.slice(0, i + 1).join("."))]));
-  const st = Object.entries(node.state).map(([k, v]) => k === "assigned_to" ? "with " + v : v).join(", ");
+  const sp = stateParts(node.state, node.names), st = [...sp.main, ...sp.more].join(" · ");
   $("title").replaceChildren(node.top ? (me() ? "Your places, " + me() : "Fill in “You are” at the top") : node.node.title,
-    el("small", { textContent: (node.app ? node.app + " · " : "") + (name || "") + (st ? " · " + st : "") }));
+    el("small", { textContent: (node.app ? node.app + " · " : "") + (name || "") + (node.code ? " · barcode " + node.code : "") + (st ? " · " + st : "") }));
   $("people").replaceChildren(...(node.people || []).map(p => el("li", { textContent: p.person + " · " + p.role })));
   $("peoplehead").hidden = !(node.people || []).length;
   $("scope").textContent = name || "everywhere you have a role";
+  scanSetup();
   $("all").checked = !name;
 
   // a queue: what the copies here are about, by their status now
   const linked = {};
-  for (const st of Object.values(node.links || {})) if (st.status) linked[st.status] = (linked[st.status] || 0) + 1;
-  const queue = Object.keys(linked).length ? ["their work: " + Object.entries(linked).sort((a, b) => (OPEN.includes(b[0]) - OPEN.includes(a[0])) || b[1] - a[1]).map(([k, n]) => n + " " + k).join(", ")] : [];
+  for (const st of Object.values(node.links || {})) if (st.status && st.with) linked[st.status] = (linked[st.status] || 0) + 1;
+  const queue = Object.keys(linked).length ? ["with them now: " + Object.entries(linked).sort((a, b) => (OPEN.includes(b[0]) - OPEN.includes(a[0])) || b[1] - a[1]).map(([k, n]) => n + " " + k).join(", ")] : [];
   const sum = [...queue, ...totalLine(node.totals), ...countLine(node.counts, true)];
   $("sum").replaceChildren(...(sum.length ? [el("span", { textContent: "Under this:" }), ...sum.map(x => el("span", { className: "badge", textContent: x }))] : []));
 
@@ -194,11 +237,13 @@ async function show(name) {
   const groups = {};
   for (const c of node.children) (groups[c.kind || ""] ||= []).push(c);
   const card = c => {
-    const st = Object.entries(c.state).filter(([k]) => k !== "assigned_to").map(([, v]) => v).join(", ");
+    const sp = stateParts(c.state, c.names);
     const lines = countLine(c.counts, false);
     return el("a", { className: "kid" + (isClosed(c.state) ? " closed" : ""), href: "#" + c.name },
       el("b", { textContent: c.title }), el("span", { className: "lab", textContent: node.top ? c.name : c.label }),
-      st ? el("div", {}, el("span", { className: "badge" + (/failed/i.test(st) ? " warn" : ""), textContent: st })) : null,
+      c.code ? el("div", { className: "code", textContent: "▮▯▮ " + c.code }) : null,
+      sp.main.length ? el("div", {}, ...sp.main.map(x => el("span", { className: "badge" + (/failed|overdue|repair|written off/i.test(x) ? " warn" : ""), textContent: x }), " ")) : null,
+      ...sp.more.map(x => el("div", { className: "line", textContent: x })),
       ...(c.now || []).map(n => el("div", {}, el("span", { className: "badge", textContent: n }))),
       ...totalLine(c.totals).map(x => el("div", { className: "line money", textContent: x })),
       ...lines.map(x => el("div", { className: "line", textContent: x })),
@@ -224,21 +269,35 @@ async function show(name) {
     const r = await api("/api/search?" + new URLSearchParams({ under: name, limit: "20", as: me() }));
     if (here !== name) return;
     $("latestnote").textContent = r.total.toLocaleString() + " entries under " + (name || "the top") + ", newest " + r.entries.length + " shown, from the index in " + r.ms.toFixed(1) + " ms";
-    $("latest").replaceChildren(...r.entries.filter(e => e.node !== name).map(e => entryItem(e, true)));
+    $("latest").replaceChildren(...r.entries.filter(e => e.node !== name).map(e => entryItem(e, true, r.names)));
   }
 }
 
-function input(f) {
-  const id = "f-" + f.name;
+function input(f, prefix = "f-") {
+  const id = prefix + f.name;
   let c;
   if (f.type === "long") c = el("textarea", { id });
   else if (f.type === "choice") c = el("select", { id }, el("option", { value: "", textContent: "—" }), ...f.choices.map(x => el("option", { value: x, textContent: x })));
   else if (f.type === "time") c = el("input", { id, type: "datetime-local" });
   else if (f.type === "ref") c = el("select", { id }, el("option", { value: "", textContent: "—" }), ...((node.refs || {})[f.kind] || []).map(x => el("option", { value: x.name, textContent: x.title + " (" + x.name + ")" })));
-  else c = el("input", { id, type: f.type === "number" ? "number" : "text", size: 30 });
+  else c = el("input", { id, type: f.type === "number" ? "number" : "text", size: f.type === "barcode" ? 22 : 30 });
+  if (f.type === "number") c.step = "any";
   c.required = !!f.required;
   c.name = f.name;
-  return el("div", { className: "row" }, el("label", { htmlFor: id, textContent: f.title + (f.required ? "" : " (optional)") }), c);
+  let cam = null;
+  if (f.type === "barcode") {
+    c.autocomplete = "off";
+    c.placeholder = "scan the label";
+    // A scanner types the code and presses Enter: go on to the next box instead of sending the form.
+    c.addEventListener("keydown", ev => {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      const all = [...c.form.querySelectorAll("input, select, textarea, button")];
+      all[all.indexOf(c) + 1]?.focus();
+    });
+    if (canCamera) cam = el("button", { className: "quiet", type: "button", textContent: "Camera", onclick: () => camera(code => { c.value = code; c.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); }, true) });
+  }
+  return el("div", { className: "row" }, el("label", { htmlFor: id, textContent: f.title + (f.required ? "" : " (optional)") }), c, cam ? " " : null, cam);
 }
 
 function openForm(f) {
@@ -257,7 +316,7 @@ function openForm(f) {
   const form = el("form", {},
     el("b", { textContent: f.title }), el("span", { className: "lab", textContent: "  processed at " + (here || "the top") }),
     f.target === "self" ? target : el("div", { className: "row" }, el("label", { htmlFor: "target", textContent: f.target === "new" ? "New " + (f.label || "name") + ", as it goes in the address (letters, digits, -)" : "For which " + (f.label || "one") }), target),
-    ...f.fields.map(input),
+    ...f.fields.map(fd => input(fd)),
     el("button", { textContent: f.title }), msg);
   form.onsubmit = async ev => {
     ev.preventDefault();
@@ -278,6 +337,116 @@ function openForm(f) {
   target.focus();
 }
 
+// Scanning: a barcode finds its thing (anywhere under this top name), then
+// either opens it or processes the chosen form at it, with the boxes filled
+// in once for every scan (rent out to one customer, count for a stock take).
+const canCamera = "BarcodeDetector" in window && !!navigator.mediaDevices?.getUserMedia;
+let thenForm = "";
+function scanSetup() {
+  const forms = node && !node.top ? node.scan || [] : [];
+  $("scanbox").hidden = !forms.length;
+  if (!forms.length) return;
+  $("cam").hidden = !canCamera;
+  $("labels").href = "/labels?" + new URLSearchParams({ under: here, as: me() });
+  const sel = $("then");
+  const want = forms.some(f => f.name === thenForm) ? thenForm : "";
+  sel.replaceChildren(el("option", { value: "", textContent: "open it" }), ...forms.map(f => el("option", { value: f.name, textContent: f.title })));
+  sel.value = want;
+  if (want !== thenForm || !$("thenfields").dataset.form && want) thenFields(want);
+  stillToScan();
+}
+function thenFields(name) {
+  thenForm = name;
+  const f = (node.scan || []).find(x => x.name === name);
+  $("thenfields").dataset.form = name;
+  $("thenfields").replaceChildren(...(f ? f.fields.map(fd => input(fd, "s-")) : []));
+  stillToScan();
+}
+$("then").onchange = () => { thenFields($("then").value); $("code").focus(); };
+$("thenfields").addEventListener("input", stillToScan);
+// For a form that sets something to a box's value (a stock take's name),
+// the things here that haven't had it yet.
+function stillToScan() {
+  const f = (node?.scan || []).find(x => x.name === thenForm), out = $("still");
+  out.replaceChildren();
+  if (!f || !f.sets) return;
+  for (const [k, v] of Object.entries(f.sets)) {
+    // only a name typed in for the round (a stock take's), not a customer or a time
+    if (!v.startsWith("$") || f.fields.find(fd => fd.name === v.slice(1))?.type !== "text") continue;
+    const want = $("s-" + v.slice(1))?.value.trim();
+    if (!want) continue;
+    const left = node.children.filter(c => c.code && c.state[k] !== want && !isClosed(c.state) && c.state.status !== "out");
+    const done = node.children.filter(c => c.code && c.state[k] === want).length;
+    const away = node.children.filter(c => c.code && c.state[k] !== want && c.state.status === "out").length;
+    out.append(el("b", { textContent: done + " scanned, " + left.length + " still to scan here" + (away ? " (and " + away + " out with customers)" : "") }),
+      left.length ? ": " + left.slice(0, 40).map(c => c.title + " (" + c.code + ")").join(", ") + (left.length > 40 ? " …" : "") : "");
+  }
+}
+let audio;
+function beep(ok) {
+  try {
+    audio ||= new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = ok ? 1320 : 220; g.gain.value = .08;
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + (ok ? .07 : .3));
+  } catch (e) {}
+}
+function logScan(ok, text) {
+  $("scanlog").prepend(el("li", { className: ok ? "ok" : "bad", textContent: new Date().toLocaleTimeString() + "  " + text }));
+  beep(ok);
+}
+async function scanned(code) {
+  code = code.trim();
+  if (!code) return;
+  let found;
+  try { found = await api("/api/scan?" + new URLSearchParams({ at: here, code, as: me() })); }
+  catch (e) { logScan(false, code + ": " + e.message); return; }
+  if (!thenForm) { logScan(true, code + ": " + found.title); location.hash = found.name; return; }
+  const f = node.scan.find(x => x.name === thenForm);
+  const fields = {};
+  for (const fd of f.fields) fields[fd.name] = $("s-" + fd.name).value;
+  try {
+    await api("/api/submit", { at: found.name, form: f.name, target: "", fields, by: me() });
+    logScan(true, code + ": " + found.title + " · " + f.title);
+    await show(here); stats();
+  } catch (e) { logScan(false, code + ": " + found.title + " · " + e.message); }
+}
+// A scanner types the code and presses Enter. (Enter alone doesn't send a
+// form with several boxes and no button, so it's caught here.)
+$("scanbox").onsubmit = ev => ev.preventDefault();
+$("code").addEventListener("keydown", ev => {
+  if (ev.key !== "Enter") return;
+  ev.preventDefault();
+  const v = $("code").value; $("code").value = ""; $("code").focus();
+  scanned(v);
+});
+// The camera, where the browser can read barcodes itself (Chrome on
+// Android, Safari on newer iPhones and Macs). once: stop after one code.
+let camStream = null;
+async function camera(got, once) {
+  const v = $("camv");
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; v.hidden = true; $("cam").textContent = "Camera"; return; }
+  try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); }
+  catch (e) { logScan(false, "camera: " + e.message); return; }
+  v.srcObject = camStream; v.hidden = false; $("scanbox").hidden = false; await v.play(); $("cam").textContent = "Stop camera";
+  const det = new BarcodeDetector();
+  let last = "", lastAt = 0;
+  const look = async () => {
+    if (!camStream) return;
+    try {
+      for (const b of await det.detect(v)) {
+        if (b.rawValue === last && Date.now() - lastAt < 2500) continue;
+        last = b.rawValue; lastAt = Date.now();
+        got(b.rawValue);
+        if (once) { camera(); return; }
+      }
+    } catch (e) {}
+    setTimeout(look, 250);
+  };
+  look();
+}
+$("cam").onclick = () => camera(scanned, false);
+
 $("search").onsubmit = async ev => {
   ev.preventDefault();
   const q = new URLSearchParams({ as: me(), q: $("q").value, under: $("all").checked ? "" : here, form: $("sform").value, by: $("sby").value.trim(), since: $("since").value, until: $("until").value });
@@ -288,7 +457,7 @@ $("search").onsubmit = async ev => {
     out.replaceChildren(
       el("div", { className: "head" }, r.total.toLocaleString() + " found in " + where + ", in " + r.ms.toFixed(1) + " ms" + (r.total > r.entries.length ? " (newest " + r.entries.length + " shown)" : ""), "  ",
         el("button", { className: "quiet", type: "button", textContent: "Close", onclick: () => out.hidden = true })),
-      el("ul", { className: "entries" }, ...r.entries.map(e => entryItem(e, true))));
+      el("ul", { className: "entries" }, ...r.entries.map(e => entryItem(e, true, r.names))));
   } catch (err) { out.replaceChildren(el("p", { className: "msg bad", textContent: err.message })); }
 };
 
