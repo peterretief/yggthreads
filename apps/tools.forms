@@ -1,0 +1,31 @@
+# A tool library: library > tool > loan.
+app tools "Tool library"
+
+role librarian: process everywhere, read, give roles
+role member: process at tool, read
+
+top form start-library "Start a tool library" -> new library
+  title from library
+  library "Library's name": text required
+
+kind library
+  form add-tool "Add a tool" -> new tool
+    title from tool
+    tool "Tool": text required
+    kind "Kind": choice Power tool | Hand tool | Garden | Ladder required
+
+kind tool
+  form lend "Lend it out" -> new loan
+    one at a time: status = out
+    title from borrower
+    borrower "Who's borrowing it": text required
+    back "Due back": time
+    sets status = out
+
+  form return "It's back" -> loan
+    only if status = out
+    condition "Condition": choice Fine | Needs a look | Broken required
+    notes "Notes": long
+    sets status = returned
+
+kind loan

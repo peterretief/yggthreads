@@ -1,0 +1,184 @@
+<title>Your first threads app</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column; numbered steps, each with its screenshot under it. */
+:root {
+  --bg: #f4f2ec; --card: #fdfcf8; --ink: #1c1f1d; --soft: #5b625e; --line: #dcd8cd;
+  --accent: #2b7a4b; --accent-soft: #e2efe6; --code: #ebe8df; --warn: #a8321f;
+  --display: "Source Serif 4", Georgia, serif;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151816; --card: #1c201e; --ink: #e5e8e6; --soft: #9ba49f; --line: #2e3431;
+  --accent: #6cc893; --accent-soft: #1f3327; --code: #232825; --warn: #ff8f7a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151816; --card: #1c201e; --ink: #e5e8e6; --soft: #9ba49f; --line: #2e3431;
+  --accent: #6cc893; --accent-soft: #1f3327; --code: #232825; --warn: #ff8f7a; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font: 16.5px/1.65 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 760px; margin: 0 auto; padding-block: 40px 80px; display: grid; gap: 8px; }
+h1 { font: 700 2.3rem/1.15 var(--display); margin: 0; text-wrap: balance; letter-spacing: -.01em; }
+.lede { color: var(--soft); font-size: 1.08rem; margin: 6px 0 18px; max-width: 62ch; }
+h2 { font: 600 1.45rem/1.3 var(--display); margin: 44px 0 4px; text-wrap: balance; display: flex; gap: 12px; align-items: baseline; }
+h2 .n { font: 600 .8rem/1 var(--mono); color: var(--accent); background: var(--accent-soft); padding: 5px 8px; border-radius: 6px; flex: none; transform: translateY(-3px); }
+h3 { font: 600 .78rem/1.3 var(--body); text-transform: uppercase; letter-spacing: .08em; color: var(--soft); margin: 22px 0 2px; }
+p, li { max-width: 66ch; }
+p { margin: 6px 0; }
+ul, ol { margin: 6px 0; padding-left: 1.3em; }
+li { margin: 3px 0; }
+a { color: var(--accent); }
+code { font: .88em var(--mono); background: var(--code); padding: 1px 5px; border-radius: 4px; }
+pre { font: 13.5px/1.55 var(--mono); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 10px 0; overflow-x: auto; }
+pre .c { color: var(--soft); }
+pre .k { color: var(--accent); font-weight: 600; }
+figure { margin: 12px 0 4px; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; }
+figcaption { color: var(--soft); font-size: .88rem; margin-top: 6px; }
+.note { border-left: 3px solid var(--accent); background: var(--card); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; }
+.note.warn { border-color: var(--warn); }
+.tree { font: 14px/1.7 var(--mono); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+.tree b { color: var(--accent); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .93rem; margin: 8px 0; }
+th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--soft); font-weight: 600; }
+td code { white-space: nowrap; }
+@media (max-width: 520px) { h1 { font-size: 1.8rem; } body { font-size: 15.5px; } }
+</style>
+
+<div class="wrap">
+  <h1>Your first threads app</h1>
+  <p class="lede">A step by step guide to making an app on yggthreads: write one small file, start the page, say who you are, and use it. The example is a tool library where members borrow tools and bring them back.</p>
+
+  <div class="tree">
+    <b>greenfield-tools</b>          the library<br>
+    ├─ <b>drill</b>                  a tool<br>
+    │  ├─ <b>loan-1</b>              Sam borrowed it, brought it back<br>
+    │  └─ <b>loan-2</b>              out now<br>
+    └─ <b>ladder-3m</b>              a tool
+  </div>
+  <p>Every name in the tree is a thread: a list of entries that are only ever added to. A form is filled in at one name and writes an entry into a name under it. That's the whole idea: there is no database to set up.</p>
+
+  <h2><span class="n">1</span>Write the app file</h2>
+  <p>An app is one file in the <code>apps</code> folder. Make <code>apps/tools.forms</code> in the YGGTHREADS folder with this in it:</p>
+<pre><span class="c"># A tool library: library > tool > loan.</span>
+<span class="k">app</span> tools "Tool library"
+
+<span class="k">role</span> librarian: process everywhere, read, give roles
+<span class="k">role</span> member: process at tool, read
+
+<span class="k">top form</span> start-library "Start a tool library" -> new library
+  title from library
+  library "Library's name": text required
+
+<span class="k">kind</span> library
+  <span class="k">form</span> add-tool "Add a tool" -> new tool
+    title from tool
+    tool "Tool": text required
+    kind "Kind": choice Power tool | Hand tool | Garden | Ladder required
+
+<span class="k">kind</span> tool
+  <span class="k">form</span> lend "Lend it out" -> new loan
+    one at a time: status = out
+    title from borrower
+    borrower "Who's borrowing it": text required
+    back "Due back": time
+    sets status = out
+
+  <span class="k">form</span> return "It's back" -> loan
+    only if status = out
+    condition "Condition": choice Fine | Needs a look | Broken required
+    notes "Notes": long
+    sets status = returned
+
+<span class="k">kind</span> loan</pre>
+  <p>Read it from the top:</p>
+  <ul>
+    <li><strong>Roles</strong> say who may do what. A librarian may fill in every form and give roles. A member may only fill in forms on a tool, so a member can lend and return but can't add tools.</li>
+    <li><strong>The top form</strong> is the only way in: it starts a new library. Whoever fills it in becomes its first librarian.</li>
+    <li><strong>Each kind</strong> lists the forms filled in there. <code>-> new tool</code> makes a new name under it. <code>-> loan</code> writes into a loan that's already there.</li>
+    <li><strong><code>one at a time</code></strong> stops a tool being lent twice. <strong><code>only if</code></strong> means you can only return a loan that's out. <strong><code>sets</code></strong> changes the loan's status.</li>
+  </ul>
+  <p>The same file is in the repo at <code>docs/tutorial/tools.forms</code>, so you can copy it: <code>cp docs/tutorial/tools.forms apps/</code>.</p>
+
+  <h2><span class="n">2</span>Start the page</h2>
+<pre>cd /media/peter/storage1/YGGTHREADS
+go build
+./yggthreads serve</pre>
+  <p>Then open <a href="http://127.0.0.1:7600">http://127.0.0.1:7600</a>. The page reads every file in <code>apps</code> when it starts, so after changing an app file, stop it with Ctrl+C and start it again.</p>
+  <div class="note">On a new machine with no <code>data</code> folder yet, make it first with <code>mkdir data</code>. Otherwise it says "no tree yet".</div>
+  <div class="note">To keep the threads in yggstore as well, start it with <code>./yggthreads serve -keep /media/peter/storage1/YGGSTORE/peers.json</code>. The page on 7600 already runs that way.</div>
+
+  <h2><span class="n">3</span>Say who you are</h2>
+  <p>At the top right is <strong>You are</strong>. Type your name and press Enter. Everything you do is recorded under that name, and the page only shows the places where you have a role.</p>
+  <figure><img src="shots/01-empty.png" alt="The page before anyone has said who they are." width="1200" height="800"><figcaption>Before you say who you are.</figcaption></figure>
+  <figure><img src="shots/02-you-are.png" alt="You are: Peter. No places yet, and Start a tool library under Start something new." width="1200" height="800"><figcaption>As Peter: no roles anywhere yet, so the only thing to do is start something.</figcaption></figure>
+  <div class="note warn"><strong>This isn't a real sign-in yet.</strong> In the proof of concept anyone can type any name. Real sign-in, with passwords or passkeys as on the signs page, comes when a threads app goes live. Run it only on your own machine until then: by default it only listens on 127.0.0.1.</div>
+
+  <h2><span class="n">4</span>Start the library</h2>
+  <p>Click <strong>Start a tool library</strong>. Give it a short address (letters, digits and dashes, such as <code>greenfield-tools</code>) and a name people will see. Then click the button.</p>
+  <figure><img src="shots/03-start-form.png" alt="The Start a tool library form, with greenfield-tools as the address and Greenfield tool library as the name." width="1200" height="800"></figure>
+  <p>The library appears under <strong>Where you have a role</strong>. Click it to go in. You're its librarian, so it shows <strong>Add a tool</strong>, <strong>Give a role</strong> and <strong>Take a role back</strong>.</p>
+  <figure><img src="shots/05-library.png" alt="Inside Greenfield tool library: no tools yet, forms Add a tool, Give a role, Take a role back; Peter is librarian." width="1200" height="800"></figure>
+
+  <h2><span class="n">5</span>Add the tools</h2>
+  <p>Click <strong>Add a tool</strong> once for each tool. The address is the tool's short name, such as <code>drill</code> or <code>ladder-3m</code>.</p>
+  <figure><img src="shots/06-add-tool.png" alt="The Add a tool form: drill, Cordless drill, Power tool." width="1200" height="800"></figure>
+  <figure><img src="shots/07-tools.png" alt="The library with two tools, Cordless drill and 3 m ladder; the thread on the right shows each Add a tool entry." width="1200" height="800"><figcaption>Each tool is now a name of its own. The right side shows the newest entries under the library, straight from the index.</figcaption></figure>
+
+  <h2><span class="n">6</span>Let someone else in</h2>
+  <p>Still in the library, click <strong>Give a role</strong>. Type the person's name exactly as they'll type it in "You are", choose <strong>member</strong>, and click the button.</p>
+  <figure><img src="shots/08-give-role.png" alt="The Give a role form: person Sam, role member." width="1200" height="800"></figure>
+  <p>A role given at a name holds there and everywhere under it. Sam, as a member of the library, can now lend out every tool in it, including tools added later.</p>
+
+  <h2><span class="n">7</span>Use it as Sam</h2>
+  <p>Change <strong>You are</strong> to <code>Sam</code>. Sam sees the library, but no forms at the library itself: members only fill in forms on a tool.</p>
+  <figure><img src="shots/11-sam-library.png" alt="As Sam inside the library: tools shown, None you may process here; roles Peter librarian and Sam member." width="1200" height="800"></figure>
+  <p>Click <strong>Cordless drill</strong>, then <strong>Lend it out</strong>. Give the loan an address (<code>loan-1</code>) and say who's borrowing it.</p>
+  <figure><img src="shots/12-lend.png" alt="The Lend it out form on Cordless drill: loan-1, borrower Sam." width="1200" height="800"></figure>
+  <p>The loan shows up under the drill, marked <strong>out</strong>. Try lending it again: the app refuses, because of <code>one at a time</code>.</p>
+  <figure><img src="shots/14-one-at-a-time.png" alt="A second Lend it out for Thandi is refused: greenfield-tools.drill.loan-1 is out here already: one at a time." width="1200" height="800"></figure>
+
+  <h2><span class="n">8</span>Bring it back</h2>
+  <p>Click <strong>It's back</strong>. It only offers loans that are out. Choose the condition and add a note.</p>
+  <figure><img src="shots/15-return.png" alt="The It's back form: loan Sam (loan-1, out), condition Fine, note Battery flat, charged it." width="1200" height="800"></figure>
+  <figure><img src="shots/16-returned.png" alt="The drill's loan-1 now marked returned." width="1200" height="800"><figcaption>The loan is now <strong>returned</strong>, and the drill can be lent out again. Nothing was changed: the return is a new entry in the loan's thread.</figcaption></figure>
+
+  <h2><span class="n">9</span>Search</h2>
+  <p>The search box at the top looks in the name you're on and everything under it. Tick <strong>everything</strong> to look in every place you have a role. You can also narrow it to one form, one person, or dates.</p>
+  <figure><img src="shots/17-search.png" alt="Search for battery across everything finds the It's back entry with the note Battery flat, charged it." width="1200" height="800"></figure>
+
+  <h2><span class="n">10</span>Where it's kept</h2>
+  <p>Each name is a folder under <code>data</code>, with one file holding its thread:</p>
+<pre>data/greenfield-tools/_thread.jsonl              the library
+data/greenfield-tools/drill/_thread.jsonl        the drill
+data/greenfield-tools/drill/loan-1/_thread.jsonl Sam's loan
+data/_index.sqlite                               the search index</pre>
+  <ul>
+    <li>A thread file only ever gets new lines at the end. You can open it in any editor to see exactly what happened, by whom and when.</li>
+    <li>The index is a copy. If you delete it, it's built again from the threads when the page starts.</li>
+    <li>With <code>-keep</code>, every entry is also stored in yggstore, encrypted and split across the group's machines. <code>./yggthreads restore</code> gets it all back on a new machine. The files in <code>data/_kept</code> are the keys for that: keep a copy of them somewhere else.</li>
+  </ul>
+
+  <h2><span class="n">11</span>Make your own</h2>
+  <p>Change the example, or start a new file in <code>apps</code>. Each line you can use in a form:</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Line</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>-> new KIND</code></td><td>the form makes a new name of that kind under this one</td></tr>
+      <tr><td><code>-> KIND</code></td><td>the form writes into a name of that kind that's already there</td></tr>
+      <tr><td><code>-> here</code></td><td>the form writes into the name it's filled in at</td></tr>
+      <tr><td><code>NAME "Title": TYPE</code></td><td>a field. TYPE is <code>text</code>, <code>long</code>, <code>number</code>, <code>time</code>, <code>choice A | B</code> or <code>ref KIND</code> (pick a name of that kind). Add <code>required</code>, and <code>total</code> on a number to add it up at every level above</td></tr>
+      <tr><td><code>title from FIELD</code></td><td>the new name's title comes from that field</td></tr>
+      <tr><td><code>one at a time: K = V</code></td><td>no new one while another has K = V</td></tr>
+      <tr><td><code>only if K = V | W</code></td><td>only for names whose K is V or W</td></tr>
+      <tr><td><code>sets K = V</code></td><td>sets the name's state; V can be <code>$FIELD</code></td></tr>
+      <tr><td><code>also to FIELD</code></td><td>sends a copy to the name a <code>ref</code> field picked, such as a contractor's queue</td></tr>
+    </tbody>
+  </table></div>
+  <p>Roles: <code>role NAME: process everywhere</code> or <code>process at KIND KIND</code>, then <code>read</code>, and <code>give roles</code> for whoever may let others in.</p>
+  <p>For bigger examples, look at <code>apps/hospital.forms</code> (patients admitted one at a time), <code>apps/building.forms</code> (snags passed to subcontractors, costs added up) and <code>apps/signs.forms</code> (the signs network).</p>
+</div>
