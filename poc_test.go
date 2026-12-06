@@ -84,7 +84,7 @@ func TestHospital(t *testing.T) {
 func TestBuilding(t *testing.T) {
 	dir := t.TempDir()
 	tr := testTree(t, dir)
-	n, err := SeedBuilding(tr, 1)
+	n, err := LoadExample(tr, "building", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestRoles(t *testing.T) {
 	if _, err := Seed(tr, 20); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SeedBuilding(tr, 1); err != nil {
+	if _, err := LoadExample(tr, "building", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -249,7 +249,7 @@ func TestParseApp(t *testing.T) {
 func TestSigns(t *testing.T) {
 	dir := t.TempDir()
 	tr := testTree(t, dir)
-	n, err := SeedSigns(tr, 10)
+	n, err := LoadExample(tr, "signs", time.Now())
 	if err != nil || n < 200 {
 		t.Fatalf("seed: %d %v", n, err)
 	}

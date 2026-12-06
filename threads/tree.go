@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -588,6 +589,91 @@ func (t *Tree) OfKind(kind, near string) []string {
 // (a label, new or already there; ignored for a form on `at` itself). The
 // entry goes into the target's thread, and its copies (the form's also)
 // into theirs; the first entry given is the target's.
+// LabelFrom makes a name's last part from a barcode, for a new thing whose
+// form has one: small letters and digits kept, anything else a -
+// ("EH100177" -> "eh100177", "AB/12 3" -> "ab-12-3").
+func LabelFrom(code string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(code) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	out := strings.TrimRight(b.String(), "-")
+	if len(out) > 63 {
+		out = strings.TrimRight(out[:63], "-")
+	}
+	return out
+}
+
+// Blocked says why form f can't be processed at name now, from the state
+// of things alone ("" if it can): an only if that isn't met, a one at a
+// time already taken, or no child in the state the form needs. Submit
+// refuses for the same reasons; the page greys out such a form's button.
+func (t *Tree) Blocked(name string, f Form) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.blocked(name, f)
+}
+
+func (t *Tree) blocked(name string, f Form) string {
+	either := func(v string) string { return strings.ReplaceAll(v, "|", " or ") }
+	switch f.Target {
+	case "self":
+		for _, k := range slices.Sorted(maps.Keys(f.OnlyIf)) {
+			v := f.OnlyIf[k]
+			if now := t.state[name][k]; !Allowed(v, now) {
+				if now == "" {
+					now = "not set"
+				}
+				title := name
+				if n, ok := t.nodes[name]; ok && n.Title != "" {
+					title = n.Title
+				}
+				return fmt.Sprintf("%s is %s, not %s", title, now, either(v))
+			}
+		}
+	case "new":
+		for _, c := range t.Children(name) {
+			for k, v := range f.OneAtATime {
+				if v != "" && Allowed(v, t.state[Child(name, c)][k]) {
+					return fmt.Sprintf("%s is %s here already: one at a time", Child(name, c), v)
+				}
+			}
+		}
+	case "child":
+		seen := false
+		for _, c := range t.Children(name) {
+			kid := Child(name, c)
+			if t.kinds[kid] != f.Label {
+				continue
+			}
+			ok := true
+			for k, v := range f.OnlyIf {
+				ok = ok && Allowed(v, t.state[kid][k])
+			}
+			if ok {
+				return ""
+			}
+			seen = true
+		}
+		if !seen {
+			return fmt.Sprintf("no %s here yet", f.Label)
+		}
+		var want []string
+		for _, k := range slices.Sorted(maps.Keys(f.OnlyIf)) {
+			want = append(want, either(f.OnlyIf[k]))
+		}
+		return fmt.Sprintf("no %s here is %s", f.Label, strings.Join(want, ", "))
+	}
+	return ""
+}
+
 func (t *Tree) Submit(at, formName, target string, fields map[string]string, by string, now time.Time) ([]Entry, error) {
 	by = strings.TrimSpace(by)
 	if by == "" {
@@ -651,6 +737,14 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	name := at
+	if f.Target == "new" && strings.TrimSpace(target) == "" {
+		for _, fd := range f.Fields { // no name given: the barcode makes it
+			if fd.Type == "barcode" && clean[fd.Name] != "" {
+				target = LabelFrom(clean[fd.Name])
+				break
+			}
+		}
+	}
 	if f.Target != "self" {
 		label := strings.ToLower(strings.TrimSpace(target))
 		if !labelRE.MatchString(label) {
@@ -671,12 +765,8 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 		if t.Exists(name) {
 			return nil, fmt.Errorf("%s is there already", name)
 		}
-		for _, c := range t.Children(at) {
-			for k, v := range f.OneAtATime {
-				if v != "" && Allowed(v, t.state[Child(at, c)][k]) {
-					return nil, fmt.Errorf("%s is %s here already: one at a time", Child(at, c), v)
-				}
-			}
+		if why := t.blocked(at, *f); why != "" {
+			return nil, errors.New(why)
 		}
 		if at == "" {
 			for _, a := range t.Apps {
@@ -700,13 +790,8 @@ func (t *Tree) Submit(at, formName, target string, fields map[string]string, by 
 		if at == "" {
 			return nil, errors.New("not at the top")
 		}
-		for k, v := range f.OnlyIf {
-			if now := t.state[name][k]; !Allowed(v, now) {
-				if now == "" {
-					now = "not set"
-				}
-				return nil, fmt.Errorf("%s is %s, not %s", t.nodes[name].Title, now, strings.ReplaceAll(v, "|", " or "))
-			}
+		if why := t.blocked(at, *f); why != "" {
+			return nil, errors.New(why)
 		}
 	default:
 		return nil, fmt.Errorf("form %q: target %q", f.Name, f.Target)
@@ -813,6 +898,9 @@ func (t *Tree) Take(es []Entry) ([]Entry, error) {
 	})
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.ids == nil { // a tree nothing has been read into yet
+		t.ids = map[string]bool{}
+	}
 	var fresh []Entry
 	touched := map[string]bool{}
 	for _, e := range es {

@@ -20,6 +20,7 @@ input, select, textarea { background:var(--card); border:1px solid var(--line); 
 textarea { width:100%; min-height:4.5rem; }
 button { background:var(--accent); color:var(--paper); border:0; border-radius:8px; padding:.45rem .9rem; font-weight:600; cursor:pointer; }
 button.quiet { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+button:disabled { opacity:.35; cursor:not-allowed; }
 a { color:var(--accent); text-decoration:none; }
 a:hover { text-decoration:underline; }
 .search { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.75rem; }
@@ -254,7 +255,9 @@ async function show(name) {
   if (!node.children.length) $("kidgroups").replaceChildren(el("h3", { textContent: node.top ? "Where you have a role" : "Under this" }),
     el("p", { className: "empty", textContent: node.top ? "None yet: someone gives you a role, or you start something below." : "Nothing under this yet." }));
 
-  $("forms").replaceChildren(...node.forms.map(f => el("button", { className: "quiet", type: "button", textContent: f.title, onclick: () => openForm(f) })));
+  const blocked = node.blocked || {};
+  $("forms").replaceChildren(...node.forms.map(f => el("button", { className: "quiet", type: "button", textContent: f.title,
+    disabled: !!blocked[f.name], title: blocked[f.name] ? "Not now: " + blocked[f.name] : "", onclick: () => openForm(f) })));
   if (!node.forms.length) $("forms").replaceChildren(el("p", { className: "empty", textContent: "None you may process here." }));
   $("formshead").textContent = node.top ? "Start something new" : "Forms you may process here";
   $("panel").hidden = true;
@@ -295,18 +298,27 @@ function input(f, prefix = "f-") {
       const all = [...c.form.querySelectorAll("input, select, textarea, button")];
       all[all.indexOf(c) + 1]?.focus();
     });
-    if (canCamera) cam = el("button", { className: "quiet", type: "button", textContent: "Camera", onclick: () => camera(code => { c.value = code; c.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); }, true) });
+    if (canCamera) cam = el("button", { className: "quiet", type: "button", textContent: "Camera", onclick: () => camera(code => { c.value = code; c.dispatchEvent(new Event("input")); c.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); }, true) });
   }
   return el("div", { className: "row" }, el("label", { htmlFor: id, textContent: f.title + (f.required ? "" : " (optional)") }), c, cam ? " " : null, cam);
 }
 
+// labelFrom: the name a barcode makes (as LabelFrom on the server).
+const labelFrom = code => code.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63).replace(/-+$/, "");
+
 function openForm(f) {
   const p = $("panel");
+  const code = f.target === "new" && f.fields.find(fd => fd.type === "barcode");
   let target;
   if (f.target === "self") {
     target = el("input", { id: "target", type: "hidden", value: "" });
   } else if (f.target === "new") {
     target = el("input", { id: "target", required: true, size: 20, placeholder: f.label === "patient" ? "p-2001" : "" });
+    if (code) { // the barcode makes the name, unless it's typed over
+      target.required = false;
+      target.placeholder = "made from the barcode";
+      target.oninput = () => { target.dataset.typed = target.value ? "1" : ""; };
+    }
   } else {
     const ok = node.children.filter(c => Object.entries(f.only_if || {}).every(([k, v]) => v.split("|").includes(c.state[k])));
     target = el("select", { id: "target", required: true }, ...ok.map(c => el("option", { value: c.label, textContent: c.title + " (" + c.label + (c.state.status ? ", " + c.state.status : "") + ")" })));
@@ -318,6 +330,9 @@ function openForm(f) {
     f.target === "self" ? target : el("div", { className: "row" }, el("label", { htmlFor: "target", textContent: f.target === "new" ? "New " + (f.label || "name") + ", as it goes in the address (letters, digits, -)" : "For which " + (f.label || "one") }), target),
     ...f.fields.map(fd => input(fd)),
     el("button", { textContent: f.title }), msg);
+  if (code) form.elements[code.name].addEventListener("input", ev => {
+    if (!target.dataset.typed) target.value = labelFrom(ev.target.value);
+  });
   form.onsubmit = async ev => {
     ev.preventDefault();
     const by = me();

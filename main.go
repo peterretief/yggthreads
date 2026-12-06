@@ -3,7 +3,7 @@
 // at the level above, written once and never changed; an index built from
 // the entries makes any name, and everything under it, quick to search.
 //
-//	yggthreads seed  [-dir DIR] [-examples LIST] [-patients N] [-projects N] [-days N]   the examples
+//	yggthreads seed  [-dir DIR] [-examples LIST]   the examples (examples/NAME)
 //	yggthreads serve [-dir DIR] [-listen ADDR]  the page, on this machine
 //	yggthreads serve -keep PEERS   ... and keep the threads in yggstore
 //	yggthreads restore -keep PEERS  get the threads back from yggstore
@@ -32,11 +32,11 @@ var files embed.FS
 const usage = `yggthreads: names as the database (a proof of concept)
 
   yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental]
-                   [-patients N] [-projects N] [-days N]   make the examples:
-                   a hospital (x), a building company (bco), a signs
-                   network (signs) with N days of messages, and a tool and
-                   PC rental company (eh) with 4N days of hires; into a tree
-                   that has others already, too
+                   take in the examples (the threads in examples/NAME): a
+                   hospital (x), a building company (bco), a signs network
+                   (signs) and a tool and PC rental company (eh), moved
+                   forward so their newest entry is today; into a tree that
+                   has others already, too
   yggthreads serve [-dir DIR] [-listen ADDR]  open it in a browser
                                 (set YGGTHREADS_PASSWORD to ask for a password)
                    [-keep PEERS]  and keep the threads in yggstore, through
@@ -55,10 +55,8 @@ func main() {
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	dir := fs.String("dir", "data", "the tree's folder")
-	patients := fs.Int("patients", 200, "seed: how many patients to admit")
-	projects := fs.Int("projects", 2, "seed: how many building projects")
-	days := fs.Int("days", 30, "seed: days of messages to the signs")
-	examples := fs.String("examples", "hospital,building,signs,rental", "seed: which examples to make")
+	patients := fs.Int("patients", 200, "workload: how many patients to admit")
+	examples := fs.String("examples", strings.Join(Examples(), ","), "seed: which examples to take in")
 	listen := fs.String("listen", "127.0.0.1:7600", "serve: where the page is")
 	appsDir := fs.String("apps", "apps", "the folder of .forms files")
 	out := fs.String("out", "work.jsonl", "workload: where to write it")
@@ -94,19 +92,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "yggthreads: -keep PEERS is needed: the group's peer list")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1], t, k, *every, seeds{*examples, *patients, *projects, *days}, *listen); err != nil {
+	if err := run(os.Args[1], t, k, *every, *examples, *listen); err != nil {
 		fmt.Fprintln(os.Stderr, "yggthreads:", err)
 		os.Exit(1)
 	}
 }
 
-// seeds are which examples seed makes, and how big.
-type seeds struct {
-	examples                 string
-	patients, projects, days int
-}
-
-func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, sd seeds, listen string) error {
+func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, examples string, listen string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
@@ -145,21 +137,8 @@ func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, sd
 		}
 		start := time.Now()
 		n := 0
-		for _, ex := range strings.Split(sd.examples, ",") {
-			var m int
-			var err error
-			switch strings.TrimSpace(ex) {
-			case "hospital":
-				m, err = Seed(t, sd.patients)
-			case "building":
-				m, err = SeedBuilding(t, sd.projects)
-			case "signs":
-				m, err = SeedSigns(t, sd.days)
-			case "rental":
-				m, err = SeedRental(t, sd.days*4)
-			default:
-				err = fmt.Errorf("no example %q: hospital, building, signs or rental", ex)
-			}
+		for _, ex := range strings.Split(examples, ",") {
+			m, err := LoadExample(t, strings.TrimSpace(ex), start)
 			n += m
 			if err != nil {
 				return err

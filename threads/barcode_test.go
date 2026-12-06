@@ -92,3 +92,72 @@ func TestBarcodes(t *testing.T) {
 		t.Fatalf("scan forms %v", names)
 	}
 }
+
+// The page greys out a form the server would refuse, for the same reason.
+func TestBlocked(t *testing.T) {
+	a, err := ParseApp(labelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &Tree{Root: filepath.Join(t.TempDir(), "tree"), Apps: map[string]*App{a.Name: a}}
+	now := time.Now()
+	do := func(at, form, target string, f map[string]string) error {
+		now = now.Add(time.Second)
+		_, err := tr.Submit(at, form, target, f, "Ann", now)
+		return err
+	}
+	form := func(at, name string) Form {
+		for _, f := range tr.Forms(at) {
+			if f.Name == name {
+				return f
+			}
+		}
+		t.Fatalf("no form %s at %s", name, at)
+		return Form{}
+	}
+	if err := do("", "start", "s", map[string]string{"name": "Shop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := do("s", "add", "drill", map[string]string{"code": "A1", "name": "Drill"}); err != nil {
+		t.Fatal(err)
+	}
+	if why := tr.Blocked("s.drill", form("s.drill", "lend")); why != "" {
+		t.Fatalf("lend an item that's in: blocked %q", why)
+	}
+	if err := do("s.drill", "lend", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	why := tr.Blocked("s.drill", form("s.drill", "lend"))
+	if why != "Drill is out, not in" {
+		t.Fatalf("lend an item that's out: %q", why)
+	}
+	if err := do("s.drill", "lend", "", nil); err == nil || err.Error() != why {
+		t.Fatalf("the server should refuse with the same words: %v", err)
+	}
+	if why := tr.Blocked("s.drill", form("s.drill", "relabel")); why != "" {
+		t.Fatalf("a form with no only if: blocked %q", why)
+	}
+}
+
+func TestLabelFrom(t *testing.T) {
+	for code, want := range map[string]string{"EH100177": "eh100177", "AB/12 3": "ab-12-3", "--x--": "x", "#": ""} {
+		if got := LabelFrom(code); got != want {
+			t.Errorf("LabelFrom(%q) = %q, want %q", code, got, want)
+		}
+	}
+	a, err := ParseApp(labelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &Tree{Root: filepath.Join(t.TempDir(), "tree"), Apps: map[string]*App{a.Name: a}}
+	if _, err := tr.Submit("", "start", "s", map[string]string{"name": "Shop"}, "Ann", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	es, err := tr.Submit("s", "add", "", map[string]string{"code": "EH-1/77", "name": "Drill"}, "Ann", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if es[0].Node != "s.eh-1-77" {
+		t.Fatalf("no name given: made %s, want s.eh-1-77", es[0].Node)
+	}
+}

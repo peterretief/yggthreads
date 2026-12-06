@@ -57,8 +57,8 @@ electronic signs yggsigns runs, with each sign's history as its thread.
 - **What's on a sign now** is its state: the last message (`showing`) and
   whether it was `sent`, `shown`, `error` or `garbled`; its routes are
   `route:VIA` keys.
-- `yggthreads seed -examples signs -days 30` makes four invented owners (a
-  school, a rail operator, a municipality, a pharmacy) and a month of
+- The example (`yggthreads seed -examples signs`) has four invented owners
+  (a school, a rail operator, a municipality, a pharmacy) and a month of
   messages, answers and faults.
 
 The fourth example is an equipment rental company, `eh` (`apps/rental.forms`):
@@ -89,14 +89,30 @@ tools and PC equipment, each item with a barcode label.
   needs the page on https or 127.0.0.1.
 - **Labels:** Print labels gives A4 sheets of 3 × 8 labels (70 × 37 mm),
   Code 128, for everything at or under the page you're on.
-- `yggthreads seed -examples rental -days 30` makes two branches, 176 items,
-  16 customers and 120 days of hires (four times -days).
+- The example (`yggthreads seed -examples rental`) has two branches, 176
+  items, 16 customers and 120 days of hires.
 
 Not in it yet: moving an item to another branch, invoices, overdue
 reminders by mail, one contract for several items.
 
-Only the top has a form to start with. A form that makes a name gives it
-its own forms (`gives`), so the whole shape is set once, in `seed.go`.
+Only the top has a form to start with; the kinds in an app's `.forms` file
+say which forms each name below it has.
+
+## The examples are threads
+
+Each example is kept as the threads themselves, in `examples/NAME/`, exactly
+as they'd be in any tree (`examples/rental/eh/north/i100001/_thread.jsonl`),
+and built into the program. `yggthreads seed` takes them in, moved forward
+in whole days so the newest entry is today: rentals due next week stay due
+next week. Each example's top name can only be taken in once.
+
+```sh
+./yggthreads seed                       # all four
+./yggthreads seed -examples rental      # or some: hospital, building, signs, rental
+```
+
+To change an example, change its threads (or make it in the page and copy
+the folder in).
 
 ## Try it
 
@@ -104,7 +120,7 @@ Needs Go 1.25 or later.
 
 ```sh
 git clone https://github.com/peterretief/yggthreads && cd yggthreads
-go build && ./yggthreads seed -patients 200 -projects 2 && ./yggthreads serve
+go build && ./yggthreads seed && ./yggthreads serve
 # open http://127.0.0.1:7600
 ```
 
@@ -158,7 +174,8 @@ six nodes down.
 
 ## Measured
 
-On the desktop, 2,000 patients (21,349 entries): seed 3.6 s, index built
+On the desktop, 2,000 patients (21,349 entries, made by `yggthreads workload
+-patients 2000`, the one example still made by code, to any size): seed 3.6 s, index built
 in 3.9 s; searches 1 to 13 ms (all of it, a ward, a bed, a form, a person,
 words); the 20 newest entries under a ward of 10,688 in about 40 ms.
 

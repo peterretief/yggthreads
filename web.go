@@ -158,9 +158,13 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 			entries = []threads.Entry{}
 		}
 		forms := []threads.Form{}
+		blocked := map[string]string{} // form: why it can't be processed now
 		for _, f := range t.Forms(name) {
 			if (f.Roles && t.Can(as, "roles", name)) || (!f.Roles && t.Can(as, "process", name)) {
 				forms = append(forms, f)
+				if why := t.Blocked(name, f); why != "" {
+					blocked[f.Name] = why
+				}
 			}
 		}
 		// ref fields: the names they can pick; copies: the live status of
@@ -206,7 +210,7 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		}
 		sort.Slice(people, func(i, j int) bool { return people[i].Person < people[j].Person })
 		me := info(t, ix, name)
-		reply(w, map[string]any{"node": n, "state": me.State, "children": kids, "forms": forms, "entries": entries,
+		reply(w, map[string]any{"node": n, "state": me.State, "children": kids, "forms": forms, "blocked": blocked, "entries": entries,
 			"refs": refs, "links": links, "people": people, "totals": me.Totals, "counts": me.Counts,
 			"app": t.AppOf(name).Title, "code": me.Code, "names": entryNames(t, entries, maps.Clone(me.Names)), "scan": scan}, nil)
 	})

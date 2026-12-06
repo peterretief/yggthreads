@@ -1,0 +1,2 @@
+{"id":"01792061854752112135-9bb64ef4","node":"x.y","at":"2026-10-15T10:57:34.752112135Z","by":"Admin Pillay","from":"x","form":"open-ward","form_title":"Open ward","fields":{"type":"Medical","ward":"Ward y"},"kind":"ward","title":"Ward y"}
+{"id":"01792065154752112135-7f0193ea","node":"x.y","at":"2026-10-15T11:52:34.752112135Z","by":"Admin Pillay","from":"x.y","form":"give-role","form_title":"Give a role","fields":{"person":"Clerk Jacobs","role":"viewer"},"sets":{"role:Clerk Jacobs":"viewer"}}
