@@ -2,7 +2,10 @@ module github.com/peterretief/yggthreads
 
 go 1.25.0
 
-require github.com/ncruces/go-sqlite3 v0.30.0
+require (
+	github.com/ncruces/go-sqlite3 v0.30.0
+	rsc.io/qr v0.2.0
+)
 
 require (
 	github.com/ncruces/julianday v1.0.0 // indirect

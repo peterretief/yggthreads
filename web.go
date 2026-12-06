@@ -9,11 +9,14 @@ package main
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/peterretief/yggthreads/threads"
 	"maps"
 	"net/http"
+	"net/url"
+	"rsc.io/qr"
 	"slices"
 	"sort"
 	"strings"
@@ -315,7 +318,7 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		top, _ := t.Node(threads.Top(under))
 		reply(w, map[string]any{"labels": out, "company": top.Title}, nil)
 	})
-	for _, page := range []string{"labels", "button", "board"} {
+	for _, page := range []string{"labels", "button", "board", "demo"} {
 		mux.HandleFunc("GET /"+page, func(w http.ResponseWriter, r *http.Request) {
 			b, _ := files.ReadFile(page + ".html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -368,10 +371,114 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		reply(w, map[string]any{"items": out, "under": top}, nil)
 	})
 
+	// Everyone with a role under a top name, each with a short link (/p/SLUG)
+	// to the page that suits them; key is what a link needs to skip the
+	// password prompt (when the page has one).
+	mux.HandleFunc("GET /api/people", func(w http.ResponseWriter, r *http.Request) {
+		v := r.URL.Query()
+		as, under := strings.TrimSpace(v.Get("as")), v.Get("under")
+		if !t.Can(as, "read", under) {
+			reply(w, nil, fmt.Errorf("%s has no role at %s or above it", orSomeone(as), under))
+			return
+		}
+		top, _ := t.Node(under)
+		reply(w, map[string]any{"people": people(t, threads.Top(under)), "title": top.Title, "key": r.Header.Get("X-Link-Key")}, nil)
+	})
+	mux.HandleFunc("GET /p/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		slug := r.PathValue("slug")
+		for _, top := range t.Children("") {
+			for _, p := range people(t, top) {
+				if p.Slug == slug {
+					http.Redirect(w, r, p.Page, http.StatusFound)
+					return
+				}
+			}
+		}
+		http.NotFound(w, r)
+	})
+	// A QR code (PNG) for a link on the demo page.
+	mux.HandleFunc("GET /qr", func(w http.ResponseWriter, r *http.Request) {
+		text := r.URL.Query().Get("text")
+		code, err := qr.Encode(text, qr.M)
+		if err != nil || len(text) > 300 {
+			http.Error(w, "can't make that a QR code", http.StatusBadRequest)
+			return
+		}
+		code.Scale = 6
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write(code.PNG())
+	})
+
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"entries": ix.Count(), "built_from": built, "build_ms": buildTime.Milliseconds(), "forms": ix.Forms(), "kept": k.Status()}, nil)
 	})
 	return mux
+}
+
+// person is someone with a role, where, and the page for them.
+type person struct {
+	Person string `json:"person"`
+	Role   string `json:"role"`
+	At     string `json:"at"`
+	Title  string `json:"title"` // the place's
+	Kind   string `json:"kind"`
+	Slug   string `json:"slug"`
+	Page   string `json:"page"`
+}
+
+// people are everyone with a role at or under top: at a place where an
+// alarm is raised (a client), the big buttons; for a top whose app has
+// alarms, the control-room board; otherwise the usual page.
+func people(t *threads.Tree, top string) []person {
+	a := t.AppOf(top)
+	if a == nil {
+		return nil
+	}
+	names := []string{top}
+	for k := range a.Kinds {
+		for _, n := range t.OfKind(k, top) {
+			if n != top {
+				names = append(names, n)
+			}
+		}
+	}
+	_, alarms := a.Kinds["alarm"]
+	out := []person{}
+	seen := map[string]bool{}
+	for _, name := range names {
+		for k, role := range t.State(name) {
+			who, ok := strings.CutPrefix(k, "role:")
+			if !ok || who == SensorGateway || seen[who] {
+				continue
+			}
+			seen[who] = true
+			n, _ := t.Node(name)
+			q := "?as=" + url.QueryEscape(who) + "#"
+			page := "/" + q + name
+			raise := slices.ContainsFunc(t.Forms(name), func(f threads.Form) bool {
+				return f.Target == "new" && len(f.OneAtATime) > 0 && slices.ContainsFunc(f.Fields, func(fd threads.Field) bool { return fd.Type == "choice" })
+			})
+			switch {
+			case raise:
+				page = "/button" + q + name
+			case alarms:
+				page = "/board" + q + top
+			}
+			out = append(out, person{Person: who, Role: role, At: name, Title: n.Title, Kind: n.Kind, Slug: threads.LabelFrom(who), Page: page})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { // the company's people first, then place by place
+		di, dj := strings.Count(out[i].At, "."), strings.Count(out[j].At, ".")
+		if di != dj {
+			return di < dj
+		}
+		if out[i].At != out[j].At {
+			return out[i].At < out[j].At
+		}
+		return out[i].Person < out[j].Person
+	})
+	return out
 }
 
 // first is when a thread began.
@@ -394,14 +501,29 @@ func orSomeone(as string) string {
 // it for the session.
 func withPassword(pw string, next http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(pw))
+	// A link's key: stands for the password in a link or QR code (?k=), and
+	// is then kept as a cookie, so a phone that scans one is simply in.
+	k := sha256.Sum256([]byte("yggthreads link key:" + pw))
+	key := hex.EncodeToString(k[:12])
+	same := func(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("k") != "" && same(q.Get("k"), key) {
+			http.SetCookie(w, &http.Cookie{Name: "yggthreads-key", Value: key, Path: "/", MaxAge: 30 * 24 * 3600, HttpOnly: true, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteLaxMode})
+			q.Del("k")
+			u := *r.URL
+			u.RawQuery = q.Encode()
+			http.Redirect(w, r, u.String(), http.StatusFound)
+			return
+		}
+		c, _ := r.Cookie("yggthreads-key")
 		_, got, _ := r.BasicAuth()
 		sum := sha256.Sum256([]byte(got))
-		if subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+		if subtle.ConstantTimeCompare(sum[:], want[:]) != 1 && (c == nil || !same(c.Value, key)) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="yggthreads", charset="UTF-8"`)
 			http.Error(w, "This page needs the password.", http.StatusUnauthorized)
 			return
 		}
+		r.Header.Set("X-Link-Key", key)
 		next.ServeHTTP(w, r)
 	})
 }

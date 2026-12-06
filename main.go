@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-//go:embed page.html labels.html button.html board.html
+//go:embed page.html labels.html button.html board.html demo.html
 var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)

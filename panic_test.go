@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -93,5 +94,60 @@ func TestPanic(t *testing.T) {
 	// Closed, a new one may be raised.
 	if err := sub(client, "panic", "a4", map[string]string{"what": "Medical"}, by); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The demo's links: everyone with a role gets one, a client's opens the big
+// buttons, the control room's the board; ?k= stands for the password once
+// and leaves a cookie.
+func TestDemoLinks(t *testing.T) {
+	tr := testTree(t, t.TempDir())
+	if _, err := LoadExample(tr, "panic", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ps := people(tr, "guard")
+	pages := map[string]string{}
+	for _, p := range ps {
+		pages[p.Slug] = p.Page
+	}
+	if pages["mrs-pillay"] != "/button?as=Mrs+Pillay#guard.north.c-001" || pages["controller-jacobs"] != "/board?as=Controller+Jacobs#guard" {
+		t.Fatalf("pages: %v", pages)
+	}
+	if _, ok := pages["sensor-gateway"]; ok || len(ps) < 25 {
+		t.Fatalf("%d people: %v", len(ps), pages)
+	}
+	ix, _, err := threads.Build(filepath.Join(t.TempDir(), "ix.sqlite"), tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := withPassword("secret", handler(tr, ix, 0, 0, nil))
+	get := func(path string, c *http.Cookie) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", path, nil)
+		if c != nil {
+			r.AddCookie(c)
+		}
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := get("/p/mrs-pillay", nil); w.Code != 401 {
+		t.Fatalf("no password: %d", w.Code)
+	}
+	if w := get("/p/mrs-pillay?k=wrong", nil); w.Code != 401 {
+		t.Fatalf("a wrong key: %d", w.Code)
+	}
+	r := httptest.NewRequest("GET", "/api/people?under=guard&as=Controller+Jacobs", nil)
+	r.SetBasicAuth("demo", "secret")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var d struct{ Key string }
+	json.Unmarshal(w.Body.Bytes(), &d)
+	w = get("/p/mrs-pillay?k="+d.Key, nil)
+	cs := w.Result().Cookies()
+	if w.Code != 302 || len(cs) != 1 || w.Header().Get("Location") != "/p/mrs-pillay" {
+		t.Fatalf("key link: %d %v %s", w.Code, cs, w.Header().Get("Location"))
+	}
+	if w := get("/p/mrs-pillay", cs[0]); w.Code != 302 || w.Header().Get("Location") != pages["mrs-pillay"] {
+		t.Fatalf("with the cookie: %d %s", w.Code, w.Header().Get("Location"))
 	}
 }

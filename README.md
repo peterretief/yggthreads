@@ -163,6 +163,12 @@ and a pendant):
 The demo codes are short and guessable; a real sensor's code should be long
 and random, as a sign's is.
 
+**Showing it to a room:** `/demo?as=Owner%20Botha#guard` lists everyone with
+a role, each with a QR code and a short link (`/p/mrs-pillay`). Scanning
+one opens that person's page: a client's big buttons, or the control
+room's board. Behind a password (`YGGTHREADS_PASSWORD`), the codes carry a
+key that stands for it once and leaves a cookie, so phones don't ask.
+
 Only the top has a form to start with; the kinds in an app's `.forms` file
 say which forms each name below it has.
 
