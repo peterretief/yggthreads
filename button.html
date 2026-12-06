@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#1a1414">
+<title>Panic button</title>
+<!-- One big button per choice of the form that makes a new name here (the
+     panic app's "Raise an alarm": Panic, Medical, Fire), pressed and held so
+     a pocket can't press it. Then that name's progress, live, until it's
+     closed. /button?as=PERSON#NAME -->
+<style>
+:root { --bg:#1a1414; --ink:#f6efe9; --soft:#bfb2aa; --line:#3a2e2b; --panic:#d6332a; --medical:#2f6fd6; --fire:#e2791b; --ok:#3aa86b; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body { height:100%; }
+body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display:flex; flex-direction:column; }
+header { padding:1rem 1.25rem .5rem; }
+header .who { color:var(--soft); font-size:.9rem; }
+header h1 { margin:.1rem 0 0; font-size:1.25rem; }
+main { flex:1; display:flex; flex-direction:column; gap:1rem; padding:1rem 1.25rem 1.5rem; max-width:32rem; width:100%; margin:0 auto; }
+.hint { color:var(--soft); text-align:center; margin:0; }
+.big { position:relative; overflow:hidden; flex:1; min-height:6.5rem; border:0; border-radius:22px; color:#fff; font:800 2rem/1 system-ui, sans-serif; letter-spacing:.02em; cursor:pointer; user-select:none; touch-action:none; box-shadow:0 6px 0 rgba(0,0,0,.35); }
+.big:active { transform:translateY(3px); box-shadow:0 3px 0 rgba(0,0,0,.35); }
+.big span { position:relative; z-index:1; }
+.big::before { content:""; position:absolute; inset:0; background:rgba(255,255,255,.28); transform:scaleX(0); transform-origin:left; }
+.big.holding::before { transform:scaleX(1); transition:transform var(--hold) linear; }
+.status { border-radius:22px; padding:1.5rem 1.25rem; text-align:center; background:#2a2120; border:2px solid var(--line); }
+.status .what { font-size:.85rem; letter-spacing:.12em; text-transform:uppercase; color:var(--soft); }
+.status .now { font-size:1.6rem; font-weight:800; margin:.4rem 0; }
+.status .since { color:var(--soft); font-size:.95rem; }
+.status.raised { border-color:var(--panic); animation:pulse 1.2s ease-in-out infinite; }
+.status.taken, .status.sent { border-color:var(--fire); }
+.status.onscene { border-color:var(--ok); }
+@keyframes pulse { 50% { box-shadow:0 0 0 10px rgba(214,51,42,.25); } }
+@media (prefers-reduced-motion: reduce) { .status.raised { animation:none; } .big.holding::before { transition:none; } }
+ol.story { list-style:none; margin:0; padding:0; }
+ol.story li { padding:.45rem 0 .45rem .9rem; border-left:3px solid var(--line); }
+ol.story li b { display:block; }
+ol.story li small { color:var(--soft); }
+.cancel { display:grid; gap:.5rem; }
+.cancel input { font:inherit; padding:.7rem .8rem; border-radius:12px; border:1px solid var(--line); background:#2a2120; color:var(--ink); }
+.cancel button, .quiet { font:inherit; font-weight:700; padding:.8rem; border-radius:12px; border:1px solid var(--soft); background:transparent; color:var(--ink); cursor:pointer; }
+.msg { min-height:1.4em; text-align:center; margin:0; color:var(--soft); }
+.msg.bad { color:#ff8f86; }
+</style>
+</head>
+<body>
+<header><div class="who" id="who"></div><h1 id="where">…</h1></header>
+<main id="main"><p class="hint">Loading…</p></main>
+<script>
+const HOLD = 1500; // ms to hold a button before it sends
+const as = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
+const at = decodeURIComponent(location.hash.slice(1));
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)" };
+const words = {
+  raised: "Sent. The control room has been alerted.",
+  taken: "The control room has it. They may phone you.",
+  sent: "Help is on the way.",
+  "on scene": "Help is with you.",
+  cancelled: "Cancelled. The control room will check with you.",
+};
+let msg = "", bad = false, busy = false, lastKey = "";
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const ago = t => { const s = Math.max(0, Math.round((Date.now() - new Date(t)) / 1000)); return s < 60 ? s + " s ago" : Math.floor(s / 60) + " min " + (s % 60) + " s ago"; };
+const clock = t => new Date(t).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23" });
+// How the control room's forms read to the person who pressed.
+const told = { take:"The control room has it", send:"An officer was sent", arrive:"Help arrived", cancel:"You cancelled", close:"Closed" };
+
+async function load() {
+  if (busy) return;
+  if (!at || !as) { $("main").replaceChildren(el("p", { className:"hint", textContent:"Open this page as /button?as=YOUR NAME#YOUR PLACE" })); return; }
+  let node;
+  try { node = await api("/api/node?name=" + encodeURIComponent(at) + "&as=" + encodeURIComponent(as)); }
+  catch (e) { $("main").replaceChildren(el("p", { className:"msg bad", textContent:e.message })); return; }
+  $("who").textContent = as;
+  $("where").textContent = node.node.title;
+  document.title = node.node.title + " · Panic button";
+  const raise = node.forms.find(f => f.target === "new" && f.one_at_a_time && f.fields.some(fd => fd.type === "choice"));
+  if (!raise) { $("main").replaceChildren(el("p", { className:"msg bad", textContent:"There's no alarm you can raise here." })); return; }
+  // The newest alarm here, if it isn't closed yet (its labels sort by time).
+  const mine = node.children.filter(c => c.kind === raise.label).sort((a, b) => b.label.localeCompare(a.label))[0];
+  if (mine && mine.state.status && mine.state.status !== "closed") return following(node, mine);
+  if (mine && mine.state.outcome && !bad) msg = "Your last alarm is closed: " + mine.state.outcome + ".";
+  buttons(raise);
+}
+
+function buttons(raise) {
+  const choice = raise.fields.find(fd => fd.type === "choice");
+  const key = "buttons";
+  if (lastKey === key && $("main").querySelector(".big")) { $("msg").textContent = msg; return; }
+  lastKey = key;
+  const main = $("main");
+  main.replaceChildren(el("p", { className:"hint", textContent:"Press and hold for help" }));
+  for (const c of choice.choices) {
+    const b = el("button", { className:"big", type:"button" }, el("span", { textContent:c }));
+    b.style.background = colour[c.toLowerCase()] || "var(--panic)";
+    b.style.setProperty("--hold", HOLD + "ms");
+    let timer = 0;
+    const stop = () => { clearTimeout(timer); b.classList.remove("holding"); };
+    b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); b.classList.add("holding"); timer = setTimeout(() => { stop(); send(raise, choice, c); }, HOLD); });
+    for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, stop);
+    b.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); b.classList.add("holding"); timer = setTimeout(() => { stop(); send(raise, choice, c); }, HOLD); } });
+    b.addEventListener("keyup", stop);
+    b.addEventListener("contextmenu", e => e.preventDefault());
+    main.append(b);
+  }
+  main.append(el("p", { className:"msg" + (bad ? " bad" : ""), id:"msg", textContent:msg }));
+}
+
+async function send(raise, choice, value) {
+  busy = true;
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  const target = "a" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  try {
+    await api("/api/submit", { at, form:raise.name, target, fields:{ [choice.name]:value }, by:as });
+    navigator.vibrate?.([200, 100, 200]);
+    msg = ""; bad = false;
+  } catch (e) { msg = e.message; bad = true; }
+  busy = false; lastKey = "";
+  load();
+}
+
+async function following(node, alarm) {
+  let a;
+  try { a = await api("/api/node?name=" + encodeURIComponent(alarm.name) + "&as=" + encodeURIComponent(as)); }
+  catch (e) { msg = e.message; bad = true; return; }
+  const st = a.state.status;
+  const key = alarm.name + " " + a.entries.length + " " + st;
+  const since = a.entries.length ? a.entries[0].at : a.node.created;
+  if (lastKey === key) { const s = $("since"); if (s) s.textContent = "Pressed " + ago(since); return; }
+  lastKey = key;
+  let now = words[st] || st;
+  if (st === "sent" && a.state.officer) now = a.state.officer + " is on the way.";
+  const story = el("ol", { className:"story" }, ...a.entries.slice().reverse().map(e => el("li", {},
+    el("b", { textContent: e.form === "panic" ? "You pressed " + (e.fields.what || "the button") : told[e.form] || e.form_title }),
+    el("small", { textContent: clock(e.at) + (e.form === "send" && e.fields.officer ? " · " + e.fields.officer : "") }))));
+  const parts = [el("div", { className:"status " + st.replace(" ", "") },
+    el("div", { className:"what", textContent:alarm.title }),
+    el("div", { className:"now", textContent:now }),
+    el("div", { className:"since", id:"since", textContent:"Pressed " + ago(since) })), story];
+  // The way out: the form here for this alarm that says it's over (Cancel).
+  const cancel = node.forms.find(f => f.target === "child" && f.label === alarm.kind && f.only_if && (f.only_if.status || "").split("|").map(s => s.trim()).includes(st));
+  if (cancel) {
+    const inputs = cancel.fields.map(fd => el("input", { name:fd.name, placeholder:fd.title, required:fd.required, autocomplete:"off" }));
+    const form = el("form", { className:"cancel" }, ...inputs, el("button", { type:"submit", textContent:cancel.title }));
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const fields = Object.fromEntries(inputs.map(i => [i.name, i.value]));
+      try { await api("/api/submit", { at, form:cancel.name, target:alarm.label, fields, by:as }); msg = ""; bad = false; }
+      catch (err) { msg = err.message; bad = true; }
+      lastKey = ""; load();
+    });
+    parts.push(form);
+  }
+  parts.push(el("p", { className:"msg" + (bad ? " bad" : ""), id:"msg", textContent:msg }));
+  $("main").replaceChildren(...parts);
+}
+
+load();
+setInterval(load, 3000);
+addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>

@@ -315,17 +315,71 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		top, _ := t.Node(threads.Top(under))
 		reply(w, map[string]any{"labels": out, "company": top.Title}, nil)
 	})
-	mux.HandleFunc("GET /labels", func(w http.ResponseWriter, r *http.Request) {
-		b, _ := files.ReadFile("labels.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
-		w.Write(b)
+	for _, page := range []string{"labels", "button", "board"} {
+		mux.HandleFunc("GET /"+page, func(w http.ResponseWriter, r *http.Request) {
+			b, _ := files.ReadFile(page + ".html")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+			w.Write(b)
+		})
+	}
+
+	// Every name of a kind under one (the open alarms under a company), each
+	// with its thread, and its parent's (the client: address, code words).
+	// except=closed leaves out those in that state.
+	mux.HandleFunc("GET /api/kind", func(w http.ResponseWriter, r *http.Request) {
+		v := r.URL.Query()
+		as, kind, under := strings.TrimSpace(v.Get("as")), v.Get("kind"), v.Get("under")
+		if !t.Can(as, "read", under) {
+			reply(w, nil, fmt.Errorf("%s has no role at %s or above it", orSomeone(as), under))
+			return
+		}
+		except := strings.Split(v.Get("except"), "|")
+		type item struct {
+			childInfo
+			Entries []threads.Entry   `json:"entries"`
+			Parent  childInfo         `json:"parent"`
+			Details map[string]string `json:"details"` // the fields its parent was made with
+		}
+		out := []item{}
+		for _, name := range t.OfKind(kind, under) {
+			if name != under && !strings.HasPrefix(name, under+".") {
+				continue
+			}
+			if slices.Contains(except, t.State(name)["status"]) {
+				continue
+			}
+			es := t.Entries(name)
+			p := threads.Parent(name)
+			it := item{childInfo: info(t, ix, name), Entries: es, Parent: info(t, ix, p), Details: map[string]string{}}
+			for _, e := range t.Entries(p) {
+				if e.Node == p && e.Link == "" && len(e.Fields) > 0 {
+					it.Details = e.Fields // the first: what made it
+					break
+				}
+			}
+			if it.Entries == nil {
+				it.Entries = []threads.Entry{}
+			}
+			out = append(out, it)
+		}
+		sort.Slice(out, func(i, j int) bool { return first(out[i].Entries).After(first(out[j].Entries)) })
+		top := info(t, ix, under)
+		reply(w, map[string]any{"items": out, "under": top}, nil)
 	})
 
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"entries": ix.Count(), "built_from": built, "build_ms": buildTime.Milliseconds(), "forms": ix.Forms(), "kept": k.Status()}, nil)
 	})
 	return mux
+}
+
+// first is when a thread began.
+func first(es []threads.Entry) time.Time {
+	if len(es) == 0 {
+		return time.Time{}
+	}
+	return es[0].At
 }
 
 func orSomeone(as string) string {

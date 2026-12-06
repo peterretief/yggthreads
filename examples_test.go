@@ -25,7 +25,7 @@ func TestExamples(t *testing.T) {
 		}
 		total += n
 	}
-	if len(Examples()) != 4 || total < 5000 {
+	if len(Examples()) != 5 || total < 5000 {
 		t.Fatalf("examples %v, %d entries", Examples(), total)
 	}
 

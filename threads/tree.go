@@ -642,7 +642,7 @@ func (t *Tree) blocked(name string, f Form) string {
 		for _, c := range t.Children(name) {
 			for k, v := range f.OneAtATime {
 				if v != "" && Allowed(v, t.state[Child(name, c)][k]) {
-					return fmt.Sprintf("%s is %s here already: one at a time", Child(name, c), v)
+					return fmt.Sprintf("%s is %s here already: one at a time", Child(name, c), t.state[Child(name, c)][k])
 				}
 			}
 		}

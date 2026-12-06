@@ -1,0 +1,80 @@
+# Panic buttons for an armed-response company: company > patrol area >
+# client > alarm. A client presses a button on their phone (Panic, Medical
+# or Fire), which makes an alarm under their home or business. The control
+# room sees it on the board at once, takes it, sends an officer, and closes
+# it with what it was.
+#
+# An alarm's thread is its whole story, with times: pressed, the control
+# room's call, who was sent, when they got there, how it ended. A client's
+# thread holds their details and every alarm they've raised.
+#
+# The client's phone: /button?as=NAME#CLIENT. The control room: /board?as=NAME#COMPANY.
+
+app panic "Panic buttons"
+
+role owner: process everywhere, read, give roles
+role controller: process at company area client alarm, read, give roles
+role officer: process at alarm, read
+role client: process at client, read
+
+top form start-security "Start a security company" -> new company
+  title from company
+  company "Company name": text required
+
+kind company
+  form add-area "Add a patrol area" -> new area
+    title from area
+    area "Area": text required
+    notes "Notes": long
+
+kind area
+  form add-client "Add a client" -> new client
+    title from name
+    name "Name": text required
+    address "Address": long required
+    phone "Phone": text required
+    contact "Second contact": text
+    word "Code word": text required
+    duress "Duress word (said if forced)": text required
+    notes "For officers: gate code, dogs, anything to know": long
+
+kind client
+  form note "Note" -> here
+    note "Note": long required
+
+  form panic "Raise an alarm" -> new alarm
+    one at a time: status = raised | taken | sent | on scene
+    title from what
+    what "What's wrong": choice Panic | Medical | Fire required
+    note "Anything to add": text
+    sets status = raised
+
+  form cancel "Cancel: we're safe" -> alarm
+    only if status = raised | taken | sent
+    word "Code word": text required
+    sets status = cancelled
+
+kind alarm
+  form take "Take it" -> here
+    only if status = raised | cancelled
+    call "Called the client": choice Needs help | No answer | Says all is well | Wrong code word required
+    notes "Notes": long
+    sets status = taken
+
+  form send "Send an officer" -> here
+    only if status = raised | taken
+    officer "Officer or vehicle": text required
+    sets status = sent
+    sets officer = $officer
+
+  form arrive "On scene" -> here
+    only if status = sent
+    found "What they found": long
+    sets status = on scene
+
+  form close "Close" -> here
+    only if status = raised | taken | sent | on scene | cancelled
+    outcome "What it was": choice Handled by officer | Police called | Ambulance called | Fire service called | False alarm | Pressed by mistake | Test required
+    report "Report": long
+    sets status = closed
+    sets outcome = $outcome

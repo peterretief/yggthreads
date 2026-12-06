@@ -95,6 +95,40 @@ tools and PC equipment, each item with a barcode label.
 Not in it yet: moving an item to another branch, invoices, overdue
 reminders by mail, one contract for several items.
 
+The fifth example is panic buttons for an armed-response company, `guard`
+(`apps/panic.forms`): a client presses Panic, Medical or Fire on their
+phone, and the control room sees it at once.
+
+| At | Forms processed there | Make or write into |
+|---|---|---|
+| the top | Start a security company | `guard` |
+| `guard` | Add a patrol area | `guard.north` |
+| `guard.north` | Add a client (address, phone, code word, duress word, notes for officers) | `guard.north.c-001` |
+| `...c-001` | Raise an alarm, Cancel: we're safe, Note | `...c-001.a20261206-164928` |
+| `...a20261206-164928` | Take it, Send an officer, On scene, Close | the alarm itself |
+
+- **The alarm's thread is its whole story, with times:** pressed, the
+  control room's call, who was sent, when they got there, how it ended.
+- **One open alarm per client** (one at a time), and a client can raise and
+  cancel but not send officers: the client role processes forms only at
+  their own place.
+- **The client's phone:** `/button?as=Mrs%20Pillay#guard.north.c-001`.
+  Three big buttons, pressed and held for 1.5 s so a pocket can't send
+  them; then the alarm's progress, live ("Unit 3 is on the way"), and a
+  Cancel that asks for the code word.
+- **The control room:** `/board?as=Controller%20Jacobs#guard`. Every open
+  alarm with a running clock, the client's address, phone and notes, and the
+  forms as buttons. A new alarm flashes the screen and beeps (after "Turn
+  sound on") until someone takes it. A cancel is checked against the
+  client's words: the duress word shows as "treat as real, send help".
+- Both pages ask the server every 2 to 3 seconds. Officers use the board
+  too, or the usual page.
+- The example (`yggthreads seed -examples panic`) has three areas, 24
+  clients and a month of closed alarms (49), so the board starts quiet.
+
+Not in it yet: the phone's location, a push to officers' phones, real
+sign-in (the `as=` in the link is taken on trust, as everywhere here).
+
 Only the top has a form to start with; the kinds in an app's `.forms` file
 say which forms each name below it has.
 
@@ -107,8 +141,8 @@ in whole days so the newest entry is today: rentals due next week stay due
 next week. Each example's top name can only be taken in once.
 
 ```sh
-./yggthreads seed                       # all four
-./yggthreads seed -examples rental      # or some: hospital, building, signs, rental
+./yggthreads seed                       # all five
+./yggthreads seed -examples rental      # or some: hospital, building, signs, rental, panic
 ```
 
 To change an example, change its threads (or make it in the page and copy

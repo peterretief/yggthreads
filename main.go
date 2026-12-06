@@ -26,12 +26,12 @@ import (
 	"time"
 )
 
-//go:embed page.html labels.html
+//go:embed page.html labels.html button.html board.html
 var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)
 
-  yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental]
+  yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental,panic]
                    take in the examples (the threads in examples/NAME): a
                    hospital (x), a building company (bco), a signs network
                    (signs) and a tool and PC rental company (eh), moved

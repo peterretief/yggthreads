@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control room</title>
+<!-- The control room: every open alarm under a company, newest problems
+     first, live. A new alarm flashes and beeps until someone takes it; each
+     card has the client's details and the alarm's forms (Take it, Send an
+     officer, On scene, Close). /board?as=PERSON#COMPANY -->
+<style>
+:root { --bg:#101513; --card:#18201d; --ink:#eef1ec; --soft:#9fb0a8; --line:#2b3833; --panic:#e0453b; --medical:#3d7fe0; --fire:#ec8a2a; --ok:#47b67a; --warn:#f0b43c; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body.alarm { animation:flash 1s steps(2, start) infinite; }
+@keyframes flash { to { background:#3a1210; } }
+@media (prefers-reduced-motion: reduce) { body.alarm { animation:none; background:#2a1210; } }
+header { display:flex; flex-wrap:wrap; gap:.6rem 1.5rem; align-items:center; padding:.9rem 1.25rem; border-bottom:1px solid var(--line); }
+header h1 { margin:0; font-size:1.15rem; }
+header .count { font-variant-numeric:tabular-nums; color:var(--soft); }
+header .count b { color:var(--ink); font-size:1.2rem; }
+header .right { margin-left:auto; display:flex; gap:.75rem; align-items:center; color:var(--soft); font-size:.9rem; }
+button { font:inherit; font-weight:650; border:0; border-radius:8px; padding:.45rem .85rem; cursor:pointer; background:var(--ok); color:#06110b; }
+button.quiet { background:transparent; color:var(--ink); border:1px solid var(--line); }
+button:disabled { opacity:.3; cursor:not-allowed; }
+main { padding:1rem 1.25rem 3rem; display:grid; grid-template-columns:repeat(auto-fill, minmax(22rem, 1fr)); gap:1rem; align-items:start; }
+.none { color:var(--soft); font-size:1.1rem; padding:3rem 0; grid-column:1/-1; text-align:center; }
+.card { background:var(--card); border:1px solid var(--line); border-left:8px solid var(--soft); border-radius:12px; padding:.9rem 1rem; display:grid; gap:.55rem; }
+.card.raised { border-color:var(--panic); box-shadow:0 0 0 2px var(--panic); }
+.card.cancelled { border-color:var(--warn); }
+.card .top { display:flex; justify-content:space-between; align-items:baseline; gap:1rem; }
+.card .kind { font-size:1.5rem; font-weight:800; }
+.card .clock { font:700 1.5rem ui-monospace, Menlo, Consolas, monospace; font-variant-numeric:tabular-nums; }
+.card .st { display:inline-block; font-size:.75rem; letter-spacing:.1em; text-transform:uppercase; padding:.1rem .5rem; border-radius:99px; background:var(--line); }
+.card.raised .st { background:var(--panic); color:#fff; }
+.card .client b { font-size:1.05rem; }
+.card .client div, .card .note { color:var(--soft); }
+.card .note { border-left:3px solid var(--warn); padding-left:.6rem; }
+.word { font-weight:700; padding:.35rem .6rem; border-radius:8px; }
+.word.right { background:#16382a; color:#8ee0b4; }
+.word.wrong { background:#4a1714; color:#ffb1aa; }
+ol { list-style:none; margin:0; padding:0; font-size:.9rem; }
+ol li { padding:.15rem 0; display:flex; gap:.6rem; }
+ol li time { color:var(--soft); font-variant-numeric:tabular-nums; flex:none; }
+.actions { display:flex; flex-wrap:wrap; gap:.4rem; }
+form.act { display:grid; gap:.45rem; background:#111916; border:1px solid var(--line); border-radius:10px; padding:.7rem; }
+form.act label { display:grid; gap:.15rem; font-size:.85rem; color:var(--soft); }
+form.act input, form.act select, form.act textarea { font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:.4rem .5rem; }
+form.act .row { display:flex; gap:.4rem; }
+.err { color:#ffb1aa; font-size:.9rem; }
+a { color:var(--soft); }
+a.thread { align-self:center; margin-left:auto; font-size:.85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Control room</h1>
+  <span class="count" id="count"></span>
+  <span class="right"><span id="who"></span><button class="quiet" id="sound" type="button">Turn sound on</button></span>
+</header>
+<main id="main"><p class="none">Loading…</p></main>
+<script>
+const as = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
+const under = decodeURIComponent(location.hash.slice(1));
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)" };
+const order = { raised:0, cancelled:1, taken:2, sent:3, "on scene":4 };
+let forms = null, open = "", lastKey = "", audio = null, err = "";
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const mmss = t => { const s = Math.max(0, Math.round((Date.now() - new Date(t)) / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const clock = t => new Date(t).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23" });
+const allowed = (want, now) => !want || want.split("|").map(s => s.trim()).includes(now || "");
+
+$("sound").addEventListener("click", () => {
+  if (audio) { audio.close(); audio = null; $("sound").textContent = "Turn sound on"; return; }
+  audio = new AudioContext(); $("sound").textContent = "Sound is on";
+});
+function beep() {
+  if (!audio) return;
+  for (const [i, f] of [[0, 880], [1, 660]]) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = f; o.connect(g); g.connect(audio.destination);
+    const t0 = audio.currentTime + i * .22;
+    g.gain.setValueAtTime(.25, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + .2);
+    o.start(t0); o.stop(t0 + .21);
+  }
+}
+
+async function load() {
+  if (!under || !as) { $("main").replaceChildren(el("p", { className:"none", textContent:"Open this page as /board?as=YOUR NAME#COMPANY" })); return; }
+  let d;
+  try { d = await api("/api/kind?kind=alarm&except=closed&under=" + encodeURIComponent(under) + "&as=" + encodeURIComponent(as)); }
+  catch (e) { $("main").replaceChildren(el("p", { className:"none", textContent:e.message })); return; }
+  $("title").textContent = d.under.title + " · control room";
+  $("who").textContent = as;
+  const items = d.items.sort((a, b) => (order[a.state.status] ?? 9) - (order[b.state.status] ?? 9) || b.entries[0].at.localeCompare(a.entries[0].at));
+  const waiting = items.filter(i => i.state.status === "raised" || i.state.status === "cancelled").length;
+  document.body.classList.toggle("alarm", items.some(i => i.state.status === "raised"));
+  document.title = (waiting ? "(" + waiting + ") " : "") + "Control room";
+  if (items.some(i => i.state.status === "raised")) beep();
+  const closed = (d.under.counts || []).filter(c => c.kind === "alarm" && c.status === "closed").reduce((n, c) => n + c.n, 0);
+  $("count").replaceChildren(el("b", { textContent:items.length }), " open · ", el("b", { textContent:waiting }), " waiting · " + closed + " closed in all");
+  if (!forms && items.length) forms = (await api("/api/node?name=" + encodeURIComponent(items[0].name) + "&as=" + encodeURIComponent(as))).forms;
+  // Redraw only when something changed, so an open form isn't wiped.
+  const key = JSON.stringify(items.map(i => [i.name, i.entries.length])) + open + err;
+  if (key === lastKey) { for (const c of document.querySelectorAll("[data-since]")) c.textContent = mmss(c.dataset.since); return; }
+  lastKey = key;
+  if (!items.length) { $("main").replaceChildren(el("p", { className:"none", textContent:"No open alarms. All quiet." })); return; }
+  $("main").replaceChildren(...items.map(card));
+}
+
+function clockEl(since) {
+  const d = el("div", { className:"clock", textContent:mmss(since), title:"Since it was pressed" });
+  d.dataset.since = since;
+  return d;
+}
+
+function card(a) {
+  const st = a.state.status, what = a.title, det = a.details || {};
+  const since = a.entries[0].at;
+  const c = el("article", { className:"card " + st.replace(" ", "") });
+  c.style.borderLeftColor = colour[what.toLowerCase()] || "var(--soft)";
+  c.append(el("div", { className:"top" },
+    el("div", {}, el("div", { className:"kind", textContent:what }), el("span", { className:"st", textContent:st + (a.state.officer ? " · " + a.state.officer : "") })),
+    clockEl(since)));
+  c.append(el("div", { className:"client" }, el("b", { textContent:a.parent.title }),
+    det.address ? el("div", { textContent:det.address }) : null,
+    det.phone ? el("div", { textContent:"☎ " + det.phone + (det.contact ? " · also " + det.contact : "") }) : null));
+  if (det.notes) c.append(el("div", { className:"note", textContent:det.notes }));
+  // A cancel: was it the code word, or the duress word?
+  const cancel = a.entries.filter(e => e.form === "cancel").pop();
+  if (cancel) {
+    const w = (cancel.fields.word || "").trim().toLowerCase();
+    const text = w && w === (det.duress || "").trim().toLowerCase() ? "DURESS WORD given: treat as real, send help"
+      : w && w === (det.word || "").trim().toLowerCase() ? "Code word right: cancelled by the client"
+      : "Wrong code word given: treat as real";
+    c.append(el("div", { className:"word " + (text.startsWith("Code") ? "right" : "wrong"), textContent:text }));
+  }
+  c.append(el("ol", {}, ...a.entries.map(e => el("li", {}, el("time", { textContent:clock(e.at) }),
+    el("span", { textContent:(e.form === "panic" ? "Pressed " + (e.fields.what || "") : e.form_title) + " · " + e.by + (e.fields.officer ? " · " + e.fields.officer : "") + (e.fields.call ? " · " + e.fields.call : "") + (e.fields.found ? " · " + e.fields.found : "") })))));
+  const acts = el("div", { className:"actions" });
+  for (const f of (forms || []).filter(f => !f.roles)) {
+    const b = el("button", { type:"button", textContent:f.title, disabled:!allowed(f.only_if && f.only_if.status, st) });
+    if (f.name !== "close" && !b.disabled) b.className = "";
+    if (f.name === "close") b.className = "quiet";
+    b.addEventListener("click", () => { open = open === a.name + " " + f.name ? "" : a.name + " " + f.name; err = ""; lastKey = ""; load(); });
+    acts.append(b);
+  }
+  acts.append(el("a", { href:"/?as=" + encodeURIComponent(as) + "#" + a.name, textContent:"whole thread", className:"thread" }));
+  c.append(acts);
+  const f = (forms || []).find(f => open === a.name + " " + f.name);
+  if (f) c.append(actForm(a, f));
+  return c;
+}
+
+function actForm(a, f) {
+  const inputs = f.fields.map(fd => {
+    const i = fd.type === "choice" ? el("select", { name:fd.name, required:fd.required }, el("option", { value:"", textContent:"…" }), ...fd.choices.map(ch => el("option", { value:ch, textContent:ch })))
+      : fd.type === "long" ? el("textarea", { name:fd.name, rows:2, required:fd.required })
+      : el("input", { name:fd.name, required:fd.required, autocomplete:"off" });
+    return el("label", {}, fd.title, i);
+  });
+  const form = el("form", { className:"act" }, ...inputs, err ? el("div", { className:"err", textContent:err }) : null,
+    el("div", { className:"row" }, el("button", { type:"submit", textContent:f.title }), el("button", { type:"button", className:"quiet", textContent:"Not now", onclick:() => { open = ""; err = ""; lastKey = ""; load(); } })));
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const fields = Object.fromEntries([...form.querySelectorAll("[name]")].map(i => [i.name, i.value]));
+    try { await api("/api/submit", { at:a.name, form:f.name, fields, by:as }); open = ""; err = ""; }
+    catch (x) { err = x.message; }
+    lastKey = ""; load();
+  });
+  setTimeout(() => form.querySelector("[name]")?.focus());
+  return form;
+}
+
+const tick = () => load().catch(e => $("main").replaceChildren(el("p", { className:"none", textContent:"Something went wrong: " + e.message })));
+tick();
+setInterval(tick, 2000);
+addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>
