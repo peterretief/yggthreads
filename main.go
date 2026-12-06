@@ -38,6 +38,7 @@ const usage = `yggthreads: names as the database (a proof of concept)
                    PC rental company (eh) with 4N days of hires; into a tree
                    that has others already, too
   yggthreads serve [-dir DIR] [-listen ADDR]  open it in a browser
+                                (set YGGTHREADS_PASSWORD to ask for a password)
                    [-keep PEERS]  and keep the threads in yggstore, through
                    the yggstore program, PEERS being the group's peer list
   yggthreads keep -keep PEERS [-dir DIR]     store what's waiting, now
@@ -189,7 +190,12 @@ func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, sd
 		} else {
 			close(kept)
 		}
-		srv := &http.Server{Addr: listen, Handler: handler(t, ix, n, built, k)}
+		h := handler(t, ix, n, built, k)
+		if pw := os.Getenv("YGGTHREADS_PASSWORD"); pw != "" {
+			h = withPassword(pw, h)
+			log.Printf("the page asks for a password (YGGTHREADS_PASSWORD)")
+		}
+		srv := &http.Server{Addr: listen, Handler: h}
 		go func() { <-ctx.Done(); srv.Close() }()
 		log.Printf("open http://%s", listen)
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

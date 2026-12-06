@@ -105,12 +105,12 @@ td code { white-space: nowrap; }
   <p>The same file is in the repo at <code>docs/tutorial/tools.forms</code>, so you can copy it: <code>cp docs/tutorial/tools.forms apps/</code>.</p>
 
   <h2><span class="n">2</span>Start the page</h2>
-<pre>cd /media/peter/storage1/YGGTHREADS
+<pre>git clone https://github.com/peterretief/yggthreads
+cd yggthreads
 go build
 ./yggthreads serve</pre>
   <p>Then open <a href="http://127.0.0.1:7600">http://127.0.0.1:7600</a>. The page reads every file in <code>apps</code> when it starts, so after changing an app file, stop it with Ctrl+C and start it again.</p>
-  <div class="note">On a new machine with no <code>data</code> folder yet, make it first with <code>mkdir data</code>. Otherwise it says "no tree yet".</div>
-  <div class="note">To keep the threads in yggstore as well, start it with <code>./yggthreads serve -keep /media/peter/storage1/YGGSTORE/peers.json</code>. The page on 7600 already runs that way.</div>
+  <div class="note">To keep the threads in yggstore as well, start it with <code>./yggthreads serve -keep peers.json</code>, where <code>peers.json</code> is your yggstore group's list of machines.</div>
 
   <h2><span class="n">3</span>Say who you are</h2>
   <p>At the top right is <strong>You are</strong>. Type your name and press Enter. Everything you do is recorded under that name, and the page only shows the places where you have a role.</p>

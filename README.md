@@ -100,7 +100,10 @@ its own forms (`gives`), so the whole shape is set once, in `seed.go`.
 
 ## Try it
 
+Needs Go 1.25 or later.
+
 ```sh
+git clone https://github.com/peterretief/yggthreads && cd yggthreads
 go build && ./yggthreads seed -patients 200 -projects 2 && ./yggthreads serve
 # open http://127.0.0.1:7600
 ```
@@ -167,5 +170,16 @@ place: every entry is a small file written once, two copies merge by
 taking both, and each machine builds its own index. If this works well, the
 entries go into yggstore storage instead of a plain folder.
 
-Not in the proof of concept: sign-in and who may do what, moving a patient
-to another bed, entries from mail, copies between machines, photos.
+Not in the proof of concept: real sign-in (the page believes the name you
+type in "You are"; roles are checked against it), moving a patient to
+another bed, entries from mail, copies between machines, photos. To put the
+page where others can reach it, set `YGGTHREADS_PASSWORD` so it asks for a
+shared password first.
+
+A step-by-step guide to writing your own app is in
+[docs/tutorial](docs/tutorial/index.html).
+
+## Licence
+
+AGPL-3.0, the same as [yggstore](https://github.com/peterretief/yggstore).
+See [LICENSE](LICENSE).

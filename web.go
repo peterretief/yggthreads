@@ -7,6 +7,8 @@ package main
 // person.)
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"github.com/peterretief/yggthreads/threads"
@@ -327,4 +329,21 @@ func orSomeone(as string) string {
 		return "someone unnamed"
 	}
 	return as
+}
+
+// withPassword asks for one shared password (any user name) before the page
+// opens: a light gate for a page reached from outside. The browser remembers
+// it for the session.
+func withPassword(pw string, next http.Handler) http.Handler {
+	want := sha256.Sum256([]byte(pw))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, got, _ := r.BasicAuth()
+		sum := sha256.Sum256([]byte(got))
+		if subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", `Basic realm="yggthreads", charset="UTF-8"`)
+			http.Error(w, "This page needs the password.", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
