@@ -163,6 +163,20 @@ and a pendant):
 The demo codes are short and guessable; a real sensor's code should be long
 and random, as a sign's is.
 
+**Armed and ready.** A client arms (Away, or Night: doors only) and disarms
+from their phone or a keypad sensor (`ARM AWAY`, `ARM NIGHT`, `DISARM`).
+Door contacts say `OPEN` and `CLOSED`, motion sensors `MOTION`. A door
+opened while armed, or movement while armed away, raises an Intruder alarm;
+panic, medical, fire and falls are raised armed or not. The status report,
+`/status?as=Controller%20Jacobs#guard`, lists every client: armed or not,
+since when and by whom; ready, or not ready and why (a door open, a sensor
+offline or never connected, a battery low); their sensors; their last alarm
+and last test. Problems first, live, and it prints.
+
+`serve -pretend` brings the sensors whose codes start `G771-DEMO` online
+with pretend modems, and the demo page then has buttons to make each one
+speak (Fall, Open, Movement, Arm away...).
+
 **Showing it to a room:** `/demo?as=Owner%20Botha#guard` lists everyone with
 a role, each with a QR code and a short link (`/p/mrs-pillay`). Scanning
 one opens that person's page: a client's big buttons, or the control

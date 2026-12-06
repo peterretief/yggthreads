@@ -108,3 +108,40 @@ func TestSensors(t *testing.T) {
 		t.Fatalf("after a restart with no connection: %s", st)
 	}
 }
+
+func TestIntruder(t *testing.T) {
+	tr := testTree(t, t.TempDir())
+	if _, err := LoadExample(tr, "panic", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	client := "guard.north.c-001"
+	s := &sensors{t: tr, idle: time.Minute, log: t.Logf, conn: map[string]net.Conn{}}
+	raised := func() int {
+		n := 0
+		for _, c := range tr.Children(client) {
+			if tr.KindOf(client+"."+c) == "alarm" && tr.State(client + "." + c)["status"] == "raised" {
+				n++
+			}
+		}
+		return n
+	}
+	s.line(client+".keypad", "DISARM")
+	if tr.State(client)["armed"] != "off" {
+		t.Fatalf("keypad DISARM: %v", tr.State(client)["armed"])
+	}
+	s.line(client+".front-door", "OPEN")
+	s.line(client+".lounge", "MOTION")
+	if raised() != 0 || tr.State(client + ".front-door")["door"] != "open" {
+		t.Fatalf("disarmed: %d alarms, door %s", raised(), tr.State(client + ".front-door")["door"])
+	}
+	s.line(client+".front-door", "CLOSED")
+	s.line(client+".keypad", "ARM NIGHT")
+	s.line(client+".lounge", "MOTION") // at home at night: moving about is fine
+	if raised() != 0 || tr.State(client)["armed"] != "Night" {
+		t.Fatalf("armed night, movement: %d alarms", raised())
+	}
+	s.line(client+".front-door", "OPEN")
+	if raised() != 1 {
+		t.Fatalf("door opened while armed night: %d alarms", raised())
+	}
+}

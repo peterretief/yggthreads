@@ -27,7 +27,7 @@ import (
 	"time"
 )
 
-//go:embed page.html labels.html button.html board.html demo.html
+//go:embed page.html labels.html button.html board.html demo.html status.html
 var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)
@@ -71,6 +71,7 @@ func main() {
 	every := fs.Duration("every", time.Minute, "keep: how often what's waiting is stored")
 	maxBatches := fs.Int("max-batches", 32, "keep: a top name's batches before they're merged into one")
 	sensorsAddr := fs.String("sensors", "", "serve: where sensors' modems connect (e.g. :7072); off when empty")
+	pretend := fs.Bool("pretend", false, "serve: bring the demo's sensors (codes starting G771-DEMO) online with pretend modems")
 	sensorIdle := fs.Duration("sensor-idle", 5*time.Minute, "serve: a sensor silent this long is offline")
 	to := fs.String("to", "127.0.0.1:7072", "sensor: where to connect")
 	code := fs.String("code", "", "sensor: the registration code to send")
@@ -113,13 +114,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "yggthreads: -keep PEERS is needed: the group's peer list")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1], t, k, *every, *examples, *listen, *sensorsAddr, *sensorIdle); err != nil {
+	if err := run(os.Args[1], t, k, *every, *examples, *listen, *sensorsAddr, *sensorIdle, *pretend); err != nil {
 		fmt.Fprintln(os.Stderr, "yggthreads:", err)
 		os.Exit(1)
 	}
 }
 
-func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, examples string, listen, sensorsAddr string, sensorIdle time.Duration) error {
+func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, examples string, listen, sensorsAddr string, sensorIdle time.Duration, pretend bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
@@ -190,7 +191,8 @@ func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, ex
 		} else {
 			close(kept)
 		}
-		h := handler(t, ix, n, built, k)
+		mux := handler(t, ix, n, built, k)
+		var h http.Handler = mux
 		if pw := os.Getenv("YGGTHREADS_PASSWORD"); pw != "" {
 			h = withPassword(pw, h)
 			log.Printf("the page asks for a password (YGGTHREADS_PASSWORD)")
@@ -207,6 +209,16 @@ func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, ex
 				}
 			}()
 			log.Printf("sensors' modems connect to %s", sensorsAddr)
+			if pretend {
+				host, port, _ := net.SplitHostPort(sensorsAddr)
+				if host == "" || host == "0.0.0.0" || host == "::" {
+					host = "127.0.0.1"
+				}
+				pretendRoutes(mux, t, startPretend(t, net.JoinHostPort(host, port)))
+				log.Printf("the demo's sensors (%s…) are online with pretend modems", PretendPrefix)
+			}
+		} else if pretend {
+			return errors.New("-pretend needs -sensors")
 		}
 		srv := &http.Server{Addr: listen, Handler: h}
 		go func() { <-ctx.Done(); srv.Close() }()

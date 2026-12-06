@@ -14,8 +14,11 @@
 # USR-G771 4G modem, as the signs use. The modem dials serve -sensors, says
 # its registration code (the sensor's barcode field here), and passes the
 # sensor's lines on: FALL raises a "Fall detected" alarm at the client, HELP
-# (a pendant's button) a panic, BAT 40 its battery. Silent for 5 minutes and
-# the sensor is offline, which the board shows. The gateway acts as
+# (a pendant's button) a panic, BAT 40 its battery; a door contact says OPEN
+# and CLOSED, a motion sensor MOTION, a keypad ARM AWAY, ARM NIGHT, DISARM.
+# A door opened while armed, or movement while armed away, raises an
+# "Intruder" alarm; panic, fall and fire are raised armed or not. Silent for
+# 5 minutes and the sensor is offline, which the board shows. The gateway acts as
 # "Sensor gateway", which needs the sensors role at the company.
 
 app panic "Panic buttons"
@@ -54,7 +57,7 @@ kind client
   form add-sensor "Add a sensor" -> new device
     title from where
     where "Where it is": text required
-    type "Sensor": choice Fall sensor (ceiling radar) | Fall pendant | Panic pendant required
+    type "Sensor": choice Fall sensor (ceiling radar) | Fall pendant | Panic pendant | Panic button | Door contact | Motion sensor | Keypad required
     code "Modem registration code": barcode required
     sets status = waiting
 
@@ -63,6 +66,21 @@ kind client
     title from what
     what "What's wrong": choice Panic | Medical | Fire required
     note "Anything to add": text
+    sets status = raised
+
+  form arm "Arm" -> here
+    mode "How": choice Away | Night required
+    sets armed = $mode
+
+  form disarm "Disarm" -> here
+    only if armed = Away | Night
+    sets armed = off
+
+  form intruder "Intruder" -> new alarm
+    one at a time: status = raised | taken | sent | on scene
+    title from what
+    what "What's wrong": choice Intruder required
+    sensor "Sensor": text required
     sets status = raised
 
   form fall "Fall detected" -> new alarm
@@ -115,6 +133,10 @@ kind device
 
   form said "Sensor said" -> here
     said "Said": text required
+
+  form door "Door" -> here
+    door "Door is": choice open | closed required
+    sets door = $door
 
   form battery "Battery" -> here
     level "Battery (%)": number required

@@ -40,6 +40,13 @@ ol.story li small { color:var(--soft); }
 .cancel { display:grid; gap:.5rem; }
 .cancel input { font:inherit; padding:.7rem .8rem; border-radius:12px; border:1px solid var(--line); background:#2a2120; color:var(--ink); }
 .cancel button, .quiet { font:inherit; font-weight:700; padding:.8rem; border-radius:12px; border:1px solid var(--soft); background:transparent; color:var(--ink); cursor:pointer; }
+.arm { display:grid; gap:.4rem; text-align:center; border-top:1px solid var(--line); padding-top:1rem; }
+.arm .armed { font-weight:800; font-size:1.15rem; }
+.arm .armed.on { color:#8ee0b4; }
+.arm .ready { color:#8ee0b4; } .arm .notready { color:#ffd98a; }
+.armbtns { display:flex; gap:.5rem; justify-content:center; flex-wrap:wrap; }
+.armbtns button { padding:.6rem .9rem; }
+.armbtns button:disabled { opacity:.35; }
 .msg { min-height:1.4em; text-align:center; margin:0; color:var(--soft); }
 .msg.bad { color:#ff8f86; }
 </style>
@@ -89,12 +96,38 @@ async function load() {
   const mine = node.children.filter(c => c.kind === raise.label).sort((a, b) => b.label.localeCompare(a.label))[0];
   if (mine && mine.state.status && mine.state.status !== "closed") return following(node, mine);
   if (mine && mine.state.outcome && !bad) msg = "Your last alarm is closed: " + mine.state.outcome + ".";
-  buttons(raise);
+  buttons(raise, node);
 }
 
-function buttons(raise) {
+// Armed or not, ready or not, and the forms to arm and disarm.
+function armPanel(node) {
+  const arm = node.forms.find(f => f.name === "arm"), disarm = node.forms.find(f => f.name === "disarm");
+  if (!arm) return null;
+  const armed = node.state.armed === "Away" || node.state.armed === "Night";
+  const last = node.entries.filter(e => e.form === "arm" || e.form === "disarm").pop();
+  const problems = [];
+  for (const c of node.children.filter(c => c.kind === "device" && c.state.status !== "retired")) {
+    if (c.state.status === "offline") problems.push(c.title + " is offline");
+    if (c.state.door === "open") problems.push(c.title + " is open");
+    if (c.state.battery && +c.state.battery < 20) problems.push(c.title + ": battery " + c.state.battery + "%");
+  }
+  const send = async (f, fields) => {
+    try { await api("/api/submit", { at, form:f.name, fields, by:as }); msg = ""; bad = false; }
+    catch (e) { msg = e.message; bad = true; }
+    lastKey = ""; load();
+  };
+  const choice = (arm.fields.find(fd => fd.type === "choice") || { choices:[] });
+  return el("div", { className:"arm" },
+    el("div", { className:"armed " + (armed ? "on" : "off"), textContent: (armed ? "Armed " + node.state.armed.toLowerCase() : "Disarmed") + (last ? " since " + clock(last.at).slice(0, 5) : "") }),
+    el("div", { className: problems.length ? "notready" : "ready", textContent: problems.length ? "Not ready: " + problems.join(", ") : "Ready" }),
+    el("div", { className:"armbtns" },
+      ...choice.choices.map(c => Object.assign(el("button", { type:"button", className:"quiet", textContent:"Arm " + c.toLowerCase(), disabled: node.state.armed === c }), { onclick:() => send(arm, { [choice.name]:c }) })),
+      disarm ? Object.assign(el("button", { type:"button", className:"quiet", textContent:"Disarm", disabled:!armed }), { onclick:() => send(disarm, {}) }) : null));
+}
+
+function buttons(raise, node) {
   const choice = raise.fields.find(fd => fd.type === "choice");
-  const key = "buttons";
+  const key = "buttons " + JSON.stringify([node.state.armed, node.children.map(c => c.state), node.entries.length]);
   if (lastKey === key && $("main").querySelector(".big")) { $("msg").textContent = msg; return; }
   lastKey = key;
   const main = $("main");
@@ -113,6 +146,8 @@ function buttons(raise) {
     main.append(b);
   }
   main.append(el("p", { className:"msg" + (bad ? " bad" : ""), id:"msg", textContent:msg }));
+  const panel = armPanel(node);
+  if (panel) main.append(panel);
 }
 
 async function send(raise, choice, value) {

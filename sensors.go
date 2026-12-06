@@ -9,6 +9,11 @@ package main
 //	FALL        a fall: a "Fall detected" alarm at the sensor's client
 //	HELP        a pendant's button: a Panic alarm there
 //	BAT 40      the battery, in per cent
+//	OPEN        a door contact: open (an Intruder alarm if the client is armed)
+//	CLOSED      and closed again
+//	MOTION      a motion sensor (an Intruder alarm if armed Away; else nothing)
+//	ARM AWAY    a keypad: arm (ARM NIGHT: doors only, movement inside is fine)
+//	DISARM      and disarm
 //	anything    written in the sensor's thread as it came
 //
 // The code is the sensor's barcode field (Modem registration code), so a
@@ -216,6 +221,38 @@ func (s *sensors) line(name, line string) {
 	case "HELP":
 		err = s.alarm(client, "panic", map[string]string{"what": "Panic", "note": "Pressed on " + n.Title})
 		said = "HELP: alarm raised"
+	case "OPEN", "CLOSED":
+		door := strings.ToLower(word)
+		if s.t.State(name)["door"] != door {
+			if err := s.submit(name, "door", "", map[string]string{"door": door}); err != nil {
+				s.log("sensors: %s: %v", name, err)
+			}
+		}
+		if armed := s.t.State(client)["armed"]; door == "open" && (armed == "Away" || armed == "Night") {
+			err = s.alarm(client, "intruder", map[string]string{"what": "Intruder", "sensor": n.Title + " opened"})
+			said = "OPEN while armed " + armed + ": alarm raised"
+			break
+		}
+		return
+	case "MOTION":
+		if s.t.State(client)["armed"] != "Away" {
+			return // people at home move about
+		}
+		err = s.alarm(client, "intruder", map[string]string{"what": "Intruder", "sensor": n.Title + ": movement"})
+		said = "MOTION while armed Away: alarm raised"
+	case "ARM", "DISARM":
+		mode := strings.ToUpper(strings.TrimSpace(arg))
+		switch {
+		case strings.EqualFold(word, "DISARM"):
+			err = s.submit(client, "disarm", "", nil)
+		case mode == "NIGHT":
+			err = s.submit(client, "arm", "", map[string]string{"mode": "Night"})
+		default:
+			err = s.submit(client, "arm", "", map[string]string{"mode": "Away"})
+		}
+		if err == nil {
+			return // the client's thread has it
+		}
 	case "BAT":
 		level := strings.TrimSuffix(strings.TrimSpace(arg), "%")
 		if _, e := strconv.ParseFloat(level, 64); e == nil {
@@ -287,4 +324,73 @@ func pretendSensor(addr, code string, heartbeat time.Duration, in *os.File) erro
 			}
 		}
 	}
+}
+
+// PretendPrefix starts the codes of sensors that serve -pretend brings
+// online itself: a demo's sensors, with no modem.
+const PretendPrefix = "G771-DEMO"
+
+// pretendModems are a modem each for the demo's sensors, connected to the
+// gateway like real ones, sending a heartbeat; Say sends a line from one.
+type pretendModems struct {
+	t     *threads.Tree
+	addr  string
+	mu    sync.Mutex
+	conns map[string]net.Conn // sensor name: its pretend modem's connection
+}
+
+func startPretend(t *threads.Tree, addr string) *pretendModems {
+	p := &pretendModems{t: t, addr: addr, conns: map[string]net.Conn{}}
+	go func() {
+		for {
+			for _, top := range t.Children("") {
+				for _, name := range t.OfKind("device", top) {
+					p.mu.Lock()
+					_, on := p.conns[name]
+					p.mu.Unlock()
+					if !on && strings.HasPrefix(t.Barcode(name), PretendPrefix) && t.State(name)["status"] != "retired" {
+						p.connect(name)
+					}
+				}
+			}
+			time.Sleep(30 * time.Second) // sensors added since
+		}
+	}()
+	return p
+}
+
+func (p *pretendModems) connect(name string) {
+	c, err := net.Dial("tcp", p.addr)
+	if err != nil {
+		return
+	}
+	c.Write([]byte(p.t.Barcode(name)))
+	p.mu.Lock()
+	p.conns[name] = c
+	p.mu.Unlock()
+	go func() {
+		for {
+			time.Sleep(time.Minute)
+			if _, err := c.Write([]byte("HB")); err != nil {
+				p.mu.Lock()
+				if p.conns[name] == c {
+					delete(p.conns, name)
+				}
+				p.mu.Unlock()
+				return
+			}
+		}
+	}()
+}
+
+// Say sends a line from a pretend sensor, as its hardware would.
+func (p *pretendModems) Say(name, line string) error {
+	p.mu.Lock()
+	c := p.conns[name]
+	p.mu.Unlock()
+	if c == nil {
+		return fmt.Errorf("%s has no pretend modem (its code must start %s)", name, PretendPrefix)
+	}
+	_, err := c.Write([]byte(strings.ToUpper(strings.TrimSpace(line)) + "\n"))
+	return err
 }

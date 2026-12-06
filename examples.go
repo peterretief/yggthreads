@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -101,7 +102,7 @@ func daysToToday(es []threads.Entry, now time.Time) time.Duration {
 		t = t.In(now.Location())
 		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, now.Location())
 	}
-	days := int(day(now).Sub(day(newest)).Hours()/24 + 0.5)
+	days := int(math.Round(day(now).Sub(day(newest)).Hours() / 24))
 	return time.Duration(days) * 24 * time.Hour
 }
 

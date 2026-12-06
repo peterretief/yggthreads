@@ -22,9 +22,14 @@ h2 { font-size:.85rem; letter-spacing:.12em; text-transform:uppercase; color:var
 .card b { font-size:1.05rem; }
 .card .where { color:var(--soft); font-size:.9rem; }
 .card a { color:var(--accent); font:600 .85rem ui-monospace, Menlo, Consolas, monospace; word-break:break-all; }
+.pretend { padding:0 1.5rem; display:grid; gap:.4rem; max-width:60rem; }
+.prow { display:flex; flex-wrap:wrap; gap:.4rem .6rem; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.5rem .75rem; }
+.prow span { flex:1 1 18rem; }
+.prow button { font:inherit; font-weight:600; border:0; border-radius:8px; padding:.35rem .8rem; background:var(--accent); color:#fff; cursor:pointer; }
+.pnote { color:var(--soft); margin:.2rem 0; }
 .err { padding:2rem 1.5rem; color:#9a3b2e; }
 footer { padding:1.5rem; color:var(--soft); font-size:.85rem; }
-@media print { body { background:#fff; } .card { border-color:#999; } header p, footer { display:none; } }
+@media print { body { background:#fff; } .card { border-color:#999; } header p, footer, .pretend, h2:last-of-type { display:none; } }
 </style>
 </head>
 <body>
@@ -58,6 +63,37 @@ async function load() {
     ["Clients", d.people.filter(p => p.page.startsWith("/button"))],
   ];
   $("out").replaceChildren(...groups.filter(g => g[1].length).flatMap(([h, ps]) => [el("h2", { textContent:h }), el("div", { className:"grid" }, ...ps.map(card))]));
+  pretend();
+}
+
+// With serve -pretend: the demo's sensors, and what each can say, as buttons.
+const says = {
+  "Fall sensor (ceiling radar)": [["Fall", "FALL"]],
+  "Fall pendant": [["Fall", "FALL"], ["Press", "HELP"]],
+  "Panic pendant": [["Press", "HELP"]], "Panic button": [["Press", "HELP"]],
+  "Door contact": [["Open", "OPEN"], ["Close", "CLOSED"]],
+  "Motion sensor": [["Movement", "MOTION"]],
+  "Keypad": [["Arm away", "ARM AWAY"], ["Arm night", "ARM NIGHT"], ["Disarm", "DISARM"]],
+};
+async function pretend() {
+  const on = await fetch("/api/pretend").then(r => r.ok).catch(() => false);
+  if (!on) return;
+  const d = await (await fetch("/api/kind?kind=device&except=retired&under=" + encodeURIComponent(under) + "&as=" + encodeURIComponent(as))).json();
+  const note = el("p", { className:"pnote" });
+  const rows = (d.items || []).map(s => {
+    const type = (s.entries.find(e => e.form === "add-sensor") || { fields:{} }).fields.type || "";
+    return el("div", { className:"prow" },
+      el("span", {}, el("b", { textContent:s.parent.title + " · " + s.title }), " " + type + " · " + (s.state.status === "online" ? "online" : s.state.status)),
+      ...(says[type] || []).map(([label, line]) => Object.assign(el("button", { type:"button", textContent:label }), { onclick: async () => {
+        const r = await fetch("/api/pretend", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ name:s.name, say:line, as }) });
+        note.textContent = r.ok ? s.title + " said " + line + " at " + new Date().toLocaleTimeString([], { hourCycle:"h23" }) : (await r.json()).error;
+      } })));
+  });
+  if (!rows.length) return;
+  const links = el("p", { className:"pnote" }, "Watch it on ",
+    el("a", { href:"/board?as=" + encodeURIComponent(as) + "#" + under, textContent:"the control room" }), " and ",
+    el("a", { href:"/status?as=" + encodeURIComponent(as) + "#" + under, textContent:"the status report" }), ".");
+  $("out").append(el("h2", { textContent:"Pretend sensors" }), el("div", { className:"pretend" }, links, ...rows, note));
 }
 load();
 </script>

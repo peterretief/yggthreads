@@ -1,0 +1,1 @@
+{"id":"01796544180000000000-618bbfd5","node":"guard.north.c-001.lounge","at":"2026-12-06T08:03:00Z","by":"Controller Jacobs","from":"guard.north.c-001","form":"add-sensor","form_title":"Add a sensor","fields":{"code":"G771-DEMO-PILLAY-lounge","type":"Motion sensor","where":"Lounge"},"sets":{"status":"waiting"},"kind":"device","title":"Lounge"}

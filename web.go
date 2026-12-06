@@ -109,7 +109,7 @@ func info(t *threads.Tree, ix *threads.Index, name string) childInfo {
 		Totals: ix.Totals(name), Counts: ix.Counts(name), Code: t.Barcode(name), Names: names(t, st)}
 }
 
-func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Duration, k *threads.Keeper) http.Handler {
+func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Duration, k *threads.Keeper) *http.ServeMux {
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v any, err error) {
 		w.Header().Set("Content-Type", "application/json")
@@ -318,7 +318,7 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		top, _ := t.Node(threads.Top(under))
 		reply(w, map[string]any{"labels": out, "company": top.Title}, nil)
 	})
-	for _, page := range []string{"labels", "button", "board", "demo"} {
+	for _, page := range []string{"labels", "button", "board", "demo", "status"} {
 		mux.HandleFunc("GET /"+page, func(w http.ResponseWriter, r *http.Request) {
 			b, _ := files.ReadFile(page + ".html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -337,7 +337,10 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 			reply(w, nil, fmt.Errorf("%s has no role at %s or above it", orSomeone(as), under))
 			return
 		}
-		except := strings.Split(v.Get("except"), "|")
+		var except []string
+		if v.Get("except") != "" {
+			except = strings.Split(v.Get("except"), "|")
+		}
 		type item struct {
 			childInfo
 			Entries []threads.Entry   `json:"entries"`
@@ -414,6 +417,35 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		reply(w, map[string]any{"entries": ix.Count(), "built_from": built, "build_ms": buildTime.Milliseconds(), "forms": ix.Forms(), "kept": k.Status()}, nil)
 	})
 	return mux
+}
+
+// pretendRoutes: with serve -pretend, a page may make a demo sensor say a
+// line (FALL, OPEN, MOTION...), as if its hardware had.
+func pretendRoutes(mux *http.ServeMux, t *threads.Tree, p *pretendModems) {
+	mux.HandleFunc("GET /api/pretend", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"on":true}`))
+	})
+	mux.HandleFunc("POST /api/pretend", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Name, Say, As string }
+		json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		err := error(nil)
+		switch {
+		case t.KindOf(in.Name) != "device":
+			err = fmt.Errorf("no sensor %s", in.Name)
+		case !t.Can(strings.TrimSpace(in.As), "read", in.Name):
+			err = fmt.Errorf("%s has no role at %s or above it", orSomeone(in.As), in.Name)
+		default:
+			err = p.Say(in.Name, in.Say)
+		}
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		w.Write([]byte(`{}`))
+	})
 }
 
 // person is someone with a role, where, and the page for them.

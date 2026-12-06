@@ -1,0 +1,1 @@
+{"id":"01796544360000000000-c1907db6","node":"guard.north.c-001.keypad","at":"2026-12-06T08:06:00Z","by":"Controller Jacobs","from":"guard.north.c-001","form":"add-sensor","form_title":"Add a sensor","fields":{"code":"G771-DEMO-PILLAY-keypad","type":"Keypad","where":"Keypad"},"sets":{"status":"waiting"},"kind":"device","title":"Keypad"}

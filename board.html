@@ -9,7 +9,7 @@
      card has the client's details and the alarm's forms (Take it, Send an
      officer, On scene, Close). /board?as=PERSON#COMPANY -->
 <style>
-:root { --bg:#101513; --card:#18201d; --ink:#eef1ec; --soft:#9fb0a8; --line:#2b3833; --panic:#e0453b; --medical:#3d7fe0; --fire:#ec8a2a; --fall:#a35ee0; --ok:#47b67a; --warn:#f0b43c; }
+:root { --bg:#101513; --card:#18201d; --ink:#eef1ec; --soft:#9fb0a8; --line:#2b3833; --panic:#e0453b; --medical:#3d7fe0; --fire:#ec8a2a; --fall:#a35ee0; --intruder:#e04599; --ok:#47b67a; --warn:#f0b43c; }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 body.alarm { animation:flash 1s steps(2, start) infinite; }
@@ -59,7 +59,7 @@ a.thread { align-self:center; margin-left:auto; font-size:.85rem; }
 <header>
   <h1 id="title">Control room</h1>
   <span class="count" id="count"></span>
-  <span class="right"><span id="who"></span><button class="quiet" id="sound" type="button">Turn sound on</button></span>
+  <span class="right"><a id="status" href="#">Status</a><span id="who"></span><button class="quiet" id="sound" type="button">Turn sound on</button></span>
 </header>
 <section id="sensors" class="sensors" hidden></section>
 <main id="main"><p class="none">Loading…</p></main>
@@ -68,7 +68,7 @@ const as = new URLSearchParams(location.search).get("as") || localStorage.getIte
 const under = decodeURIComponent(location.hash.slice(1));
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
-const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)", fall:"var(--fall)" };
+const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)", fall:"var(--fall)", intruder:"var(--intruder)" };
 const order = { raised:0, cancelled:1, taken:2, sent:3, "on scene":4 };
 let forms = null, open = "", lastKey = "", audio = null, err = "";
 
@@ -104,6 +104,7 @@ async function load() {
   catch (e) { $("main").replaceChildren(el("p", { className:"none", textContent:e.message })); return; }
   $("title").textContent = d.under.title + " · control room";
   $("who").textContent = as;
+  $("status").href = "/status?as=" + encodeURIComponent(as) + "#" + under;
   const items = d.items.sort((a, b) => (order[a.state.status] ?? 9) - (order[b.state.status] ?? 9) || b.entries[0].at.localeCompare(a.entries[0].at));
   const waiting = items.filter(i => i.state.status === "raised" || i.state.status === "cancelled").length;
   document.body.classList.toggle("alarm", items.some(i => i.state.status === "raised"));

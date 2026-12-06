@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status</title>
+<!-- The status report: every client of a company, armed or not and since
+     when, ready or not and why (a door open, a sensor offline or not yet
+     connected, a battery low), their sensors, their last alarm and last
+     test. Problems first; live. /status?as=PERSON#COMPANY -->
+<style>
+:root { --bg:#101513; --card:#18201d; --ink:#eef1ec; --soft:#9fb0a8; --line:#2b3833; --ok:#47b67a; --warn:#f0b43c; --bad:#e0453b; --night:#7d8ff0; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display:flex; flex-wrap:wrap; gap:.5rem 1.5rem; align-items:baseline; padding:.9rem 1.25rem; border-bottom:1px solid var(--line); }
+header h1 { margin:0; font-size:1.15rem; }
+header .at { color:var(--soft); }
+header nav { margin-left:auto; display:flex; gap:1rem; }
+a { color:var(--soft); }
+.tiles { display:flex; flex-wrap:wrap; gap:.6rem; padding:1rem 1.25rem .25rem; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.5rem .9rem; min-width:8rem; cursor:pointer; text-align:left; color:inherit; font:inherit; }
+.tile b { display:block; font-size:1.6rem; font-variant-numeric:tabular-nums; line-height:1.2; }
+.tile.on { outline:2px solid var(--ink); }
+.tile.bad b { color:var(--bad); } .tile.warn b { color:var(--warn); } .tile.ok b { color:var(--ok); }
+table { width:calc(100% - 2.5rem); margin:1rem 1.25rem 3rem; border-collapse:collapse; }
+th { text-align:left; font-size:.75rem; letter-spacing:.1em; text-transform:uppercase; color:var(--soft); font-weight:600; padding:.4rem .6rem; border-bottom:1px solid var(--line); }
+td { padding:.55rem .6rem; border-bottom:1px solid var(--line); vertical-align:top; }
+td small { display:block; color:var(--soft); }
+tr.alarm td { background:#2a1210; }
+.pill { display:inline-block; font-weight:700; font-size:.8rem; padding:.05rem .55rem; border-radius:99px; }
+.away { background:#16382a; color:#8ee0b4; } .night { background:#1d2350; color:#b9c3ff; } .off { background:#3a3326; color:#e9d6a8; } .none { background:var(--line); color:var(--soft); }
+.ready { color:var(--ok); font-weight:700; } .notready { color:var(--warn); font-weight:700; } .open { color:var(--bad); font-weight:800; }
+ul.s { list-style:none; margin:0; padding:0; font-size:.9rem; }
+ul.s li::before { content:"● "; color:var(--ok); }
+ul.s li.offline::before, ul.s li.waiting::before { color:var(--warn); }
+ul.s li.dooropen::before, ul.s li.lowbat::before { color:var(--warn); }
+.err { padding:2rem 1.25rem; color:#ffb1aa; }
+@media print {
+  body { background:#fff; color:#000; } header nav, .tiles { display:none; }
+  td, th { border-color:#bbb; } td small, th { color:#444; } tr.alarm td { background:#fde3e0; }
+  .pill { border:1px solid #888; background:none !important; color:#000 !important; }
+}
+</style>
+</head>
+<body>
+<header><h1 id="title">Status</h1><span class="at" id="at"></span>
+  <nav><a id="board" href="#">Control room</a><a href="#" onclick="print(); return false">Print</a></nav></header>
+<div class="tiles" id="tiles"></div>
+<div id="out"><p class="err" style="color:var(--soft)">Loading…</p></div>
+<script>
+const as = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
+const under = decodeURIComponent(location.hash.slice(1));
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const q = "&under=" + encodeURIComponent(under) + "&as=" + encodeURIComponent(as);
+let filter = "all", last = "";
+
+async function api(path) {
+  const r = await fetch(path);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const when = t => {
+  const d = new Date(t), today = new Date().toDateString() === d.toDateString();
+  const hm = d.toLocaleTimeString([], { hour:"2-digit", minute:"2-digit", hourCycle:"h23" });
+  return today ? hm : d.toLocaleDateString([], { day:"numeric", month:"short" }) + " " + hm;
+};
+
+async function load() {
+  if (!as || !under) { $("out").replaceChildren(el("p", { className:"err", textContent:"Open this page as /status?as=YOUR NAME#COMPANY" })); return; }
+  $("board").href = "/board?as=" + encodeURIComponent(as) + "#" + under;
+  let c, d, a;
+  try { [c, d, a] = await Promise.all([api("/api/kind?kind=client" + q), api("/api/kind?kind=device&except=retired" + q), api("/api/kind?kind=alarm" + q)]); }
+  catch (e) { $("out").replaceChildren(el("p", { className:"err", textContent:e.message })); return; }
+  $("title").textContent = c.under.title + " · status";
+  $("at").textContent = "at " + new Date().toLocaleString([], { day:"numeric", month:"short", hour:"2-digit", minute:"2-digit", hourCycle:"h23" });
+  const rows = c.items.map(cl => {
+    const sensors = d.items.filter(s => s.parent.name === cl.name);
+    const alarms = a.items.filter(x => x.parent.name === cl.name);
+    const arm = cl.entries.filter(e => e.form === "arm" || e.form === "disarm").pop();
+    const problems = [];
+    for (const s of sensors) {
+      if (s.state.status === "offline") problems.push(s.title + " offline");
+      else if (s.state.status === "waiting") problems.push(s.title + " not connected yet");
+      if (s.state.door === "open") problems.push(s.title + " open");
+      if (s.state.battery && +s.state.battery < 20) problems.push(s.title + " battery " + s.state.battery + "%");
+    }
+    const open = alarms.find(x => x.state.status !== "closed");
+    const closed = alarms.filter(x => x.state.status === "closed");
+    const lastAlarm = closed.find(x => x.state.outcome !== "Test");
+    const lastTest = closed.find(x => x.state.outcome === "Test");
+    return { cl, sensors, arm, armed:cl.state.armed || "", problems, open, lastAlarm, lastTest };
+  });
+  const n = f => rows.filter(f).length;
+  const tiles = [
+    ["all", "Clients", rows.length, ""],
+    ["armed", "Armed", n(r => r.armed === "Away" || r.armed === "Night"), "ok"],
+    ["off", "Disarmed", n(r => !(r.armed === "Away" || r.armed === "Night")), ""],
+    ["problems", "Not ready", n(r => r.problems.length), "warn"],
+    ["alarms", "Open alarms", n(r => r.open), "bad"],
+  ];
+  $("tiles").replaceChildren(...tiles.map(([f, label, v, cls]) => {
+    const b = el("button", { className:"tile " + (v ? cls : "") + (filter === f ? " on" : ""), type:"button" }, el("b", { textContent:v }), label);
+    b.onclick = () => { filter = f; last = ""; load(); };
+    return b;
+  }));
+  const keep = { all:() => true, armed:r => r.armed === "Away" || r.armed === "Night", off:r => !(r.armed === "Away" || r.armed === "Night"), problems:r => r.problems.length, alarms:r => r.open }[filter];
+  const shown = rows.filter(keep).sort((x, y) => (!!y.open - !!x.open) || (!!y.problems.length - !!x.problems.length) || x.cl.name.localeCompare(y.cl.name));
+  const key = JSON.stringify(shown.map(r => [r.cl.name, r.armed, r.problems, !!r.open, r.arm && r.arm.id, r.sensors.map(s => [s.state, s.entries.length])])) + filter;
+  if (key === last) return;
+  last = key;
+  const tbody = el("tbody", {}, ...shown.map(r => {
+    const armed = r.armed === "Away" || r.armed === "Night";
+    const pill = el("span", { className:"pill " + (r.armed === "Away" ? "away" : r.armed === "Night" ? "night" : r.armed === "off" ? "off" : "none"), textContent: armed ? "Armed " + r.armed.toLowerCase() : r.armed === "off" ? "Disarmed" : "Never armed" });
+    const ready = r.open ? el("span", { className:"open", textContent:"ALARM: " + r.open.title + " · " + r.open.state.status })
+      : r.problems.length ? el("span", { className:"notready", textContent:"Not ready" }, ...r.problems.map(p => el("small", { textContent:p })))
+      : el("span", { className:"ready", textContent: r.sensors.length ? "Ready" : "Ready (buttons only)" });
+    const sensorList = r.sensors.length ? el("ul", { className:"s" }, ...r.sensors.map(s => el("li", {
+      className: (s.state.status || "") + (s.state.door === "open" ? " dooropen" : "") + (s.state.battery && +s.state.battery < 20 ? " lowbat" : ""),
+      textContent: s.title + (s.state.door ? " · " + s.state.door : "") + (s.state.battery ? " · " + s.state.battery + "%" : "") + (s.state.status !== "online" ? " · " + (s.state.status === "waiting" ? "not connected" : s.state.status) : "") }))) : el("small", { textContent:"none" });
+    const tr = el("tr", { className: r.open ? "alarm" : "" },
+      el("td", {}, el("b", { textContent:r.cl.title }), el("small", { textContent:((r.cl.entries.find(e => e.form === "add-client") || { fields:{} }).fields.address) || r.cl.name })),
+      el("td", {}, pill, r.arm ? el("small", { textContent:"since " + when(r.arm.at) + " · " + r.arm.by }) : null),
+      el("td", {}, ready),
+      el("td", {}, sensorList),
+      el("td", {}, ...(r.lastAlarm ? [el("span", { textContent:r.lastAlarm.title + ", " + when(r.lastAlarm.entries[0].at) }), el("small", { textContent:r.lastAlarm.state.outcome })] : [el("small", { textContent:"none" })])),
+      el("td", {}, r.lastTest ? el("span", { textContent:when(r.lastTest.entries[0].at) }) : el("small", { textContent:"never" })));
+    tr.firstChild.title = r.cl.name;
+    return tr;
+  }));
+  $("out").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, ...["Client", "Armed", "Ready", "Sensors", "Last alarm", "Last test"].map(h => el("th", { textContent:h })))), tbody));
+}
+const tick = () => load().catch(e => $("out").replaceChildren(el("p", { className:"err", textContent:"Something went wrong: " + e.message })));
+tick();
+setInterval(tick, 5000);
+addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>
