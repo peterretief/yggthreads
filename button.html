@@ -53,7 +53,7 @@ const as = new URLSearchParams(location.search).get("as") || localStorage.getIte
 const at = decodeURIComponent(location.hash.slice(1));
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
-const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)" };
+const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)", fall:"#a35ee0" };
 const words = {
   raised: "Sent. The control room has been alerted.",
   taken: "The control room has it. They may phone you.",
@@ -72,7 +72,7 @@ async function api(path, body) {
 const ago = t => { const s = Math.max(0, Math.round((Date.now() - new Date(t)) / 1000)); return s < 60 ? s + " s ago" : Math.floor(s / 60) + " min " + (s % 60) + " s ago"; };
 const clock = t => new Date(t).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23" });
 // How the control room's forms read to the person who pressed.
-const told = { take:"The control room has it", send:"An officer was sent", arrive:"Help arrived", cancel:"You cancelled", close:"Closed" };
+const told = { fall:"A fall was detected", take:"The control room has it", send:"An officer was sent", arrive:"Help arrived", cancel:"You cancelled", close:"Closed" };
 
 async function load() {
   if (busy) return;
@@ -135,7 +135,8 @@ async function following(node, alarm) {
   const st = a.state.status;
   const key = alarm.name + " " + a.entries.length + " " + st;
   const since = a.entries.length ? a.entries[0].at : a.node.created;
-  if (lastKey === key) { const s = $("since"); if (s) s.textContent = "Pressed " + ago(since); return; }
+  const verb = a.entries.length && a.entries[0].form !== "panic" ? "Raised " : "Pressed ";
+  if (lastKey === key) { const s = $("since"); if (s) s.textContent = verb + ago(since); return; }
   lastKey = key;
   let now = words[st] || st;
   if (st === "sent" && a.state.officer) now = a.state.officer + " is on the way.";
@@ -145,7 +146,7 @@ async function following(node, alarm) {
   const parts = [el("div", { className:"status " + st.replace(" ", "") },
     el("div", { className:"what", textContent:alarm.title }),
     el("div", { className:"now", textContent:now }),
-    el("div", { className:"since", id:"since", textContent:"Pressed " + ago(since) })), story];
+    el("div", { className:"since", id:"since", textContent:verb + ago(since) })), story];
   // The way out: the form here for this alarm that says it's over (Cancel).
   const cancel = node.forms.find(f => f.target === "child" && f.label === alarm.kind && f.only_if && (f.only_if.status || "").split("|").map(s => s.trim()).includes(st));
   if (cancel) {

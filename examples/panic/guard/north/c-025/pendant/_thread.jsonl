@@ -1,0 +1,1 @@
+{"id":"01796541000000000000-c8142f60","node":"guard.north.c-025.pendant","at":"2026-12-06T07:10:00Z","by":"Controller Jacobs","from":"guard.north.c-025","form":"add-sensor","form_title":"Add a sensor","fields":{"code":"G771-DEMO-ELLIS-PENDANT","type":"Fall pendant","where":"Pendant"},"sets":{"status":"waiting"},"kind":"device","title":"Pendant"}

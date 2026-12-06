@@ -129,6 +129,40 @@ phone, and the control room sees it at once.
 Not in it yet: the phone's location, a push to officers' phones, real
 sign-in (the `as=` in the link is taken on trust, as everywhere here).
 
+**Fall sensors.** A client can have sensors (Add a sensor): a fall sensor on
+the ceiling (a radar module) or a pendant. Each sits behind a USR-G771 4G
+modem in plain TCP mode, set up as for the signs (YGGSIGNS
+`docs/g771-setup.md`), with its own registration code, dialling
+`serve -sensors :7072`. The fall is detected on the device itself: a
+pendant's accelerometer sees free fall, an impact, then stillness, beeps
+for about 30 seconds so the person can say they're fine, and only then
+sends a line. The radar module decides "fall" itself the same way. The
+gateway takes the sensor's serial lines:
+
+| Line | What happens |
+|---|---|
+| `FALL` | a "Fall detected" alarm at the client, on the board at once |
+| `HELP` | a pendant's button: a Panic alarm |
+| `BAT 40` | its battery; under 20% shows on the board |
+| anything else | written in the sensor's thread |
+
+The modem's `HB` heartbeat isn't written anywhere. A sensor silent for 5
+minutes (`-sensor-idle`) is offline, which the board shows at the top, and
+online again when heard from. A fall while an alarm is open there is noted
+in the sensor's thread, not raised twice. The gateway's entries are by
+"Sensor gateway", who needs the sensors role at the company.
+
+Try it without hardware (Mrs Ellis, in the example, has a bathroom sensor
+and a pendant):
+
+```sh
+./yggthreads serve -sensors 127.0.0.1:7072
+./yggthreads sensor -code G771-DEMO-ELLIS-BATHROOM     # then type: fall
+```
+
+The demo codes are short and guessable; a real sensor's code should be long
+and random, as a sign's is.
+
 Only the top has a form to start with; the kinds in an app's `.forms` file
 say which forms each name below it has.
 

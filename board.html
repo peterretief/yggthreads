@@ -9,7 +9,7 @@
      card has the client's details and the alarm's forms (Take it, Send an
      officer, On scene, Close). /board?as=PERSON#COMPANY -->
 <style>
-:root { --bg:#101513; --card:#18201d; --ink:#eef1ec; --soft:#9fb0a8; --line:#2b3833; --panic:#e0453b; --medical:#3d7fe0; --fire:#ec8a2a; --ok:#47b67a; --warn:#f0b43c; }
+:root { --bg:#101513; --card:#18201d; --ink:#eef1ec; --soft:#9fb0a8; --line:#2b3833; --panic:#e0453b; --medical:#3d7fe0; --fire:#ec8a2a; --fall:#a35ee0; --ok:#47b67a; --warn:#f0b43c; }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 body.alarm { animation:flash 1s steps(2, start) infinite; }
@@ -49,6 +49,9 @@ form.act input, form.act select, form.act textarea { font:inherit; color:var(--i
 form.act .row { display:flex; gap:.4rem; }
 .err { color:#ffb1aa; font-size:.9rem; }
 a { color:var(--soft); }
+.sensors { display:flex; flex-wrap:wrap; gap:.5rem; padding:.75rem 1.25rem 0; }
+.sensors div { background:#2e2410; border:1px solid var(--warn); color:#ffd98a; border-radius:10px; padding:.4rem .75rem; font-size:.9rem; }
+.sensors div b { color:#fff1cc; }
 a.thread { align-self:center; margin-left:auto; font-size:.85rem; }
 </style>
 </head>
@@ -58,13 +61,14 @@ a.thread { align-self:center; margin-left:auto; font-size:.85rem; }
   <span class="count" id="count"></span>
   <span class="right"><span id="who"></span><button class="quiet" id="sound" type="button">Turn sound on</button></span>
 </header>
+<section id="sensors" class="sensors" hidden></section>
 <main id="main"><p class="none">Loading…</p></main>
 <script>
 const as = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
 const under = decodeURIComponent(location.hash.slice(1));
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
-const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)" };
+const colour = { panic:"var(--panic)", medical:"var(--medical)", fire:"var(--fire)", fall:"var(--fall)" };
 const order = { raised:0, cancelled:1, taken:2, sent:3, "on scene":4 };
 let forms = null, open = "", lastKey = "", audio = null, err = "";
 
@@ -107,6 +111,7 @@ async function load() {
   if (items.some(i => i.state.status === "raised")) beep();
   const closed = (d.under.counts || []).filter(c => c.kind === "alarm" && c.status === "closed").reduce((n, c) => n + c.n, 0);
   $("count").replaceChildren(el("b", { textContent:items.length }), " open · ", el("b", { textContent:waiting }), " waiting · " + closed + " closed in all");
+  sensors().catch(() => {});
   if (!forms && items.length) forms = (await api("/api/node?name=" + encodeURIComponent(items[0].name) + "&as=" + encodeURIComponent(as))).forms;
   // Redraw only when something changed, so an open form isn't wiped.
   const key = JSON.stringify(items.map(i => [i.name, i.entries.length])) + open + err;
@@ -114,6 +119,19 @@ async function load() {
   lastKey = key;
   if (!items.length) { $("main").replaceChildren(el("p", { className:"none", textContent:"No open alarms. All quiet." })); return; }
   $("main").replaceChildren(...items.map(card));
+}
+
+// Sensors that can't help now: offline, or a low battery.
+async function sensors() {
+  const d = await api("/api/kind?kind=device&except=retired&under=" + encodeURIComponent(under) + "&as=" + encodeURIComponent(as));
+  const bad = d.items.filter(s => s.state.status === "offline" || (s.state.battery && +s.state.battery < 20));
+  const box = $("sensors");
+  box.hidden = !bad.length;
+  box.replaceChildren(...bad.map(s => {
+    const last = s.entries.filter(e => e.form === "offline").pop() || s.entries[s.entries.length - 1];
+    const what = s.state.status === "offline" ? "offline since " + clock(last.at) + (last.fields.why ? " (" + last.fields.why + ")" : "") : "battery " + s.state.battery + "%";
+    return el("div", {}, el("b", { textContent:s.title + " · " + s.parent.title }), " " + what);
+  }));
 }
 
 function clockEl(since) {
@@ -144,7 +162,7 @@ function card(a) {
     c.append(el("div", { className:"word " + (text.startsWith("Code") ? "right" : "wrong"), textContent:text }));
   }
   c.append(el("ol", {}, ...a.entries.map(e => el("li", {}, el("time", { textContent:clock(e.at) }),
-    el("span", { textContent:(e.form === "panic" ? "Pressed " + (e.fields.what || "") : e.form_title) + " · " + e.by + (e.fields.officer ? " · " + e.fields.officer : "") + (e.fields.call ? " · " + e.fields.call : "") + (e.fields.found ? " · " + e.fields.found : "") })))));
+    el("span", { textContent:(e.form === "panic" ? "Pressed " + (e.fields.what || "") : e.form_title) + " · " + e.by + (e.fields.sensor ? " · " + e.fields.sensor : "") + (e.fields.note ? " · " + e.fields.note : "") + (e.fields.officer ? " · " + e.fields.officer : "") + (e.fields.call ? " · " + e.fields.call : "") + (e.fields.found ? " · " + e.fields.found : "") })))));
   const acts = el("div", { className:"actions" });
   for (const f of (forms || []).filter(f => !f.roles)) {
     const b = el("button", { type:"button", textContent:f.title, disabled:!allowed(f.only_if && f.only_if.status, st) });

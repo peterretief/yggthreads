@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"github.com/peterretief/yggthreads/threads"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -41,6 +42,10 @@ const usage = `yggthreads: names as the database (a proof of concept)
                                 (set YGGTHREADS_PASSWORD to ask for a password)
                    [-keep PEERS]  and keep the threads in yggstore, through
                    the yggstore program, PEERS being the group's peer list
+                   [-sensors :7072]  and take fall sensors' modems there
+                   (see sensors.go; -sensor-idle 5m makes a silent one offline)
+  yggthreads sensor -code CODE [-to HOST:7072]  pretend to be a sensor's
+                   modem: type fall, help, bat 40
   yggthreads keep -keep PEERS [-dir DIR]     store what's waiting, now
   yggthreads restore -keep PEERS [-dir DIR]  get the threads back from
                    yggstore (the stubs in DIR/_kept are the keys)
@@ -65,7 +70,23 @@ func main() {
 	bin := fs.String("yggstore", "yggstore", "keep: the yggstore program")
 	every := fs.Duration("every", time.Minute, "keep: how often what's waiting is stored")
 	maxBatches := fs.Int("max-batches", 32, "keep: a top name's batches before they're merged into one")
+	sensorsAddr := fs.String("sensors", "", "serve: where sensors' modems connect (e.g. :7072); off when empty")
+	sensorIdle := fs.Duration("sensor-idle", 5*time.Minute, "serve: a sensor silent this long is offline")
+	to := fs.String("to", "127.0.0.1:7072", "sensor: where to connect")
+	code := fs.String("code", "", "sensor: the registration code to send")
+	heartbeat := fs.Duration("heartbeat", time.Minute, "sensor: send HB after this long with nothing typed")
 	fs.Parse(os.Args[2:])
+	if os.Args[1] == "sensor" { // needs no tree or apps
+		if *code == "" {
+			fmt.Fprintln(os.Stderr, "yggthreads: -code is needed: the sensor's registration code")
+			os.Exit(2)
+		}
+		if err := pretendSensor(*to, *code, *heartbeat, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "yggthreads:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	apps, err := threads.LoadApps(*appsDir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "yggthreads:", err)
@@ -92,13 +113,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "yggthreads: -keep PEERS is needed: the group's peer list")
 		os.Exit(2)
 	}
-	if err := run(os.Args[1], t, k, *every, *examples, *listen); err != nil {
+	if err := run(os.Args[1], t, k, *every, *examples, *listen, *sensorsAddr, *sensorIdle); err != nil {
 		fmt.Fprintln(os.Stderr, "yggthreads:", err)
 		os.Exit(1)
 	}
 }
 
-func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, examples string, listen string) error {
+func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, examples string, listen, sensorsAddr string, sensorIdle time.Duration) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch cmd {
@@ -173,6 +194,19 @@ func run(cmd string, t *threads.Tree, k *threads.Keeper, every time.Duration, ex
 		if pw := os.Getenv("YGGTHREADS_PASSWORD"); pw != "" {
 			h = withPassword(pw, h)
 			log.Printf("the page asks for a password (YGGTHREADS_PASSWORD)")
+		}
+		if sensorsAddr != "" {
+			ln, err := net.Listen("tcp", sensorsAddr)
+			if err != nil {
+				return err
+			}
+			go func() { <-ctx.Done(); ln.Close() }()
+			go func() {
+				if err := serveSensors(ln, t, ix, sensorIdle); err != nil {
+					log.Printf("sensors: %v", err)
+				}
+			}()
+			log.Printf("sensors' modems connect to %s", sensorsAddr)
 		}
 		srv := &http.Server{Addr: listen, Handler: h}
 		go func() { <-ctx.Done(); srv.Close() }()

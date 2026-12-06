@@ -1,0 +1,1 @@
+{"id":"01796540880000000000-5b3ab438","node":"guard.north.c-025.bathroom","at":"2026-12-06T07:08:00Z","by":"Controller Jacobs","from":"guard.north.c-025","form":"add-sensor","form_title":"Add a sensor","fields":{"code":"G771-DEMO-ELLIS-BATHROOM","type":"Fall sensor (ceiling radar)","where":"Bathroom"},"sets":{"status":"waiting"},"kind":"device","title":"Bathroom"}

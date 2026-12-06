@@ -9,13 +9,22 @@
 # thread holds their details and every alarm they've raised.
 #
 # The client's phone: /button?as=NAME#CLIENT. The control room: /board?as=NAME#COMPANY.
+#
+# Sensors: a fall sensor (a radar on the ceiling, or a pendant) behind a
+# USR-G771 4G modem, as the signs use. The modem dials serve -sensors, says
+# its registration code (the sensor's barcode field here), and passes the
+# sensor's lines on: FALL raises a "Fall detected" alarm at the client, HELP
+# (a pendant's button) a panic, BAT 40 its battery. Silent for 5 minutes and
+# the sensor is offline, which the board shows. The gateway acts as
+# "Sensor gateway", which needs the sensors role at the company.
 
 app panic "Panic buttons"
 
 role owner: process everywhere, read, give roles
-role controller: process at company area client alarm, read, give roles
+role controller: process at company area client alarm device, read, give roles
 role officer: process at alarm, read
 role client: process at client, read
+role sensors: process at client device
 
 top form start-security "Start a security company" -> new company
   title from company
@@ -42,11 +51,25 @@ kind client
   form note "Note" -> here
     note "Note": long required
 
+  form add-sensor "Add a sensor" -> new device
+    title from where
+    where "Where it is": text required
+    type "Sensor": choice Fall sensor (ceiling radar) | Fall pendant | Panic pendant required
+    code "Modem registration code": barcode required
+    sets status = waiting
+
   form panic "Raise an alarm" -> new alarm
     one at a time: status = raised | taken | sent | on scene
     title from what
     what "What's wrong": choice Panic | Medical | Fire required
     note "Anything to add": text
+    sets status = raised
+
+  form fall "Fall detected" -> new alarm
+    one at a time: status = raised | taken | sent | on scene
+    title from what
+    what "What's wrong": choice Fall required
+    sensor "Sensor": text required
     sets status = raised
 
   form cancel "Cancel: we're safe" -> alarm
@@ -78,3 +101,26 @@ kind alarm
     report "Report": long
     sets status = closed
     sets outcome = $outcome
+
+kind device
+  form online "Sensor online" -> here
+    only if status = waiting | offline
+    from "Connected from": text
+    sets status = online
+
+  form offline "Sensor offline" -> here
+    only if status = online
+    why "Why": text
+    sets status = offline
+
+  form said "Sensor said" -> here
+    said "Said": text required
+
+  form battery "Battery" -> here
+    level "Battery (%)": number required
+    sets battery = $level
+
+  form retire "Take out of use" -> here
+    only if status = waiting | online | offline
+    why "Why": text required
+    sets status = retired
