@@ -177,11 +177,35 @@ and last test. Problems first, live, and it prints.
 with pretend modems, and the demo page then has buttons to make each one
 speak (Fall, Open, Movement, Arm away...).
 
-**Showing it to a room:** `/demo?as=Owner%20Botha#guard` lists everyone with
+**Showing it to a room:** `/demo?as=Owner%20Botha#guard` (any app:
+`/demo?as=Owner%20Abrahams#it`) lists everyone with
 a role, each with a QR code and a short link (`/p/mrs-pillay`). Scanning
 one opens that person's page: a client's big buttons, or the control
 room's board. Behind a password (`YGGTHREADS_PASSWORD`), the codes carry a
 key that stands for it once and leaves a cookie, so phones don't ask.
+
+The sixth example is an IT equipment rental company, `it`
+(`apps/itrental.forms`): laptops, desktops, screens, projectors, printers
+and networking, hired by the day, week or month, and leased to businesses.
+
+| name | kind | its forms |
+|---|---|---|
+| `it` | company | Add a customer, Add a unit |
+| `it.c-001` | customer | New hire (quote), New lease, Onsite IT support, Note |
+| `it.c-001.h-001` | hire | Rental schedule signed, Payment cleared, Units tested and packed, Collected or delivered, Extend, Damage loss or theft, All returned, Inspected deposit refunded, Cancel |
+| `it.c-007.l-001` | lease | Debit order run, End the lease |
+| `it.it-lt-001` | unit | Give out, Check in, Tested wiped and cleaned, Out on a lease, Back from a lease, repairs, count, write off |
+
+- A hire goes in order: quote, signed rental schedule, payment cleared
+  (rental and deposit), packed, out, returned, inspected and the deposit
+  refunded less anything kept. Each step waits for the one before, so no
+  unit goes out unpaid.
+- Giving a unit out (scan it) goes into the hire's thread too, so a hire
+  lists the serial numbers that went out on it; checking in sends the unit
+  to "to check" until it's wiped and tested.
+- The example (`yggthreads seed -examples itrental`, made by
+  `gen_itrental_test.go`) has 76 units, 12 customers, 36 hires over three
+  months and two leases.
 
 Only the top has a form to start with; the kinds in an app's `.forms` file
 say which forms each name below it has.
@@ -195,8 +219,8 @@ in whole days so the newest entry is today: rentals due next week stay due
 next week. Each example's top name can only be taken in once.
 
 ```sh
-./yggthreads seed                       # all five
-./yggthreads seed -examples rental      # or some: hospital, building, signs, rental, panic
+./yggthreads seed                       # all six
+./yggthreads seed -examples rental      # or some: hospital, building, signs, rental, panic, itrental
 ```
 
 To change an example, change its threads (or make it in the page and copy

@@ -32,10 +32,12 @@ var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)
 
-  yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental,panic]
+  yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental,panic,itrental]
                    take in the examples (the threads in examples/NAME): a
                    hospital (x), a building company (bco), a signs network
-                   (signs) and a tool and PC rental company (eh), moved
+                   (signs), a tool and PC rental company (eh), an
+                   armed-response company (guard) and an IT rental company
+                   with quotes, hires and leases (it), moved
                    forward so their newest entry is today; into a tree that
                    has others already, too
   yggthreads serve [-dir DIR] [-listen ADDR]  open it in a browser

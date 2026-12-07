@@ -1,0 +1,230 @@
+# IT equipment rental: laptops, desktops, screens, projectors, printers and
+# networking, hired by the day, week or month, and leased to businesses.
+# company > customer > hire or lease, and company > unit.
+#
+# A hire's thread is the whole job, in the order it happens: the quote, the
+# signed rental schedule, payment cleared (rental and deposit, before any
+# hardware is given out), the units given out, collected or delivered,
+# extended, returned, inspected, and the deposit refunded less anything owed.
+# A unit's thread is its life: bought, every hire it went out on, tested and
+# wiped between hires, repairs, page counts for printers, written off. Giving
+# a unit out and checking it in go into the hire's thread too, so a hire
+# shows exactly which serial numbers went where.
+#
+# Scanning: scan a unit's label to open it, or pick "Give out" or "Check in"
+# and scan unit after unit.
+
+app itrental "IT equipment rental"
+
+role owner: process everywhere, read, give roles
+role manager: process everywhere, read, give roles
+role sales: process at company customer hire lease, read
+role tech: process at company customer unit hire, read
+role viewer: read
+
+top form start-itrental "Start an IT rental company" -> new company
+  title from company
+  company "Company name": text required
+
+kind company
+  form add-customer "Add a customer" -> new customer
+    title from name
+    name "Name": text required
+    type "Customer is": choice Person | Business required
+    id_number "ID or company registration": text
+    vat "VAT number": text
+    years "Years in business": number
+    contact "Contact person": text
+    phone "Phone": text required
+    email "Email": text
+    address "Address": long
+    established "Established client (may have deliveries)": choice No | Yes required
+
+  form add-unit "Add a unit" -> new unit
+    title from name
+    barcode "Barcode": barcode required
+    name "Unit": text required
+    category "Category": choice Laptops | Desktops | Tablets | Screens | Touch displays | Projectors | Projector screens | Printers | Networking | Cables and adaptors | Mounts | Peripherals | Other required
+    make "Make and model": text
+    serial "Serial number": text
+    spec "Spec (CPU, RAM, disk)": text
+    os "Operating system": choice Windows 11 Pro | Windows 10 Pro | macOS | None
+    day "Day rate (R ex VAT)": number required
+    week "Week rate (R ex VAT)": number
+    month "Month rate (R ex VAT)": number
+    deposit "Deposit (R)": number
+    value "Replacement value (R)": number total
+    sets status = ready
+
+kind customer
+  form quote "New hire (quote)" -> new hire
+    title from what
+    what "For": text required
+    start "Starts": time required
+    end "Ends": time required
+    units "What's needed": long required
+    software "Software": choice Standard list only | Standard list and Microsoft Office
+    delivery "Delivery": choice Collect from us | Deliver required
+    rental "Rental (R ex VAT)": number required
+    deposit "Deposit (R)": number required
+    delivery_fee "Delivery fee (R)": number
+    sets status = quoted
+
+  form lease "New lease" -> new lease
+    title from what
+    what "For": text required
+    term "Term": choice 24 months | 36 months required
+    units "Units (10 or more)": number required
+    monthly "Monthly (R ex VAT)": number required
+    debit_day "Debit order day": number required
+    starts "Starts": time required
+    sets status = active
+
+  form support "Onsite IT support" -> here
+    job "What was done": long required
+    hours "Hours": number required
+    charged "Charged (R ex VAT)": number required total
+
+  form note "Note" -> here
+    note "Note": long required
+
+kind hire
+  form schedule "Rental schedule signed" -> here
+    only if status = quoted
+    number "Rental schedule number": text required
+    signed_by "Signed by": text required
+    sets status = signed
+
+  form change "Change the quote" -> here
+    only if status = quoted | signed
+    what "What changed": long required
+    rental "New rental (R ex VAT)": number
+    deposit "New deposit (R)": number
+
+  form paid "Payment cleared" -> here
+    only if status = signed
+    how "Paid by": choice EFT | Card (4% added) required
+    rental "Rental paid (R ex VAT)": number required total
+    vat "VAT (R)": number total
+    surcharge "Card surcharge (R)": number total
+    deposit "Deposit paid (R)": number required total
+    sets status = paid
+
+  form ready "Units tested and packed" -> here
+    only if status = paid
+    by "Packed by": text required
+    software "Software installed": long
+    sets status = ready
+
+  form out "Collected or delivered" -> here
+    only if status = ready
+    how "How": choice Collected | Delivered required
+    who "Received by": text required
+    delivery "Delivery charged (R)": number total
+    sets status = out
+
+  form extend "Extend" -> here
+    only if status = out
+    end "Now ends": time required
+    rental "Extra rental (R ex VAT)": number required total
+    paid "Paid": choice Yes | Not yet required
+
+  form incident "Damage, loss or theft" -> here
+    only if status = out | returned
+    what "What happened": choice Damaged | Lost | Stolen required
+    case "Police case number (theft: within 24 hours)": text
+    details "Details": long required
+    swapped "Replacement unit given": choice No | Yes
+
+  form back "All returned" -> here
+    only if status = out
+    sets status = returned
+
+  form inspected "Inspected, deposit refunded" -> here
+    only if status = returned
+    found "Found": choice All good | Damage | Missing items required
+    owed "Kept from the deposit (R)": number total
+    refunded "Deposit refunded (R)": number required total
+    sets status = closed
+
+  form cancel "Cancel" -> here
+    only if status = quoted | signed
+    why "Why": text required
+    refunded "Refunded (R)": number total
+    sets status = cancelled
+
+kind lease
+  form debit "Debit order run" -> here
+    only if status = active
+    month "Month": text required
+    result "Result": choice Paid | Bounced required
+    amount "Debit order amount (R)": number total
+
+  form end "End the lease" -> here
+    only if status = active
+    how "How": choice Term finished | Ended early (fee charged)
+    fee "Early end fee (R)": number total
+    sets status = ended
+
+kind unit
+  form give-out "Give out" -> here
+    only if status = ready
+    hire "Hire": ref hire required
+    sets status = out
+    sets hire = $hire
+    also to hire
+
+  form check-in "Check in" -> here
+    only if status = out
+    condition "Came back": choice Good | Dirty | Damaged | Parts missing required
+    pages "Page count (printers)": number
+    notes "Notes": long
+    sets status = to check
+    sets hire = none
+    also to state hire
+
+  form prepare "Tested, wiped and cleaned" -> here
+    only if status = to check
+    wipe "Data": choice Reinstalled from image | Secure erase | Factory reset required
+    image "Image": choice Windows 11 Pro | Windows 10 Pro | macOS | None
+    test "Test": choice Passed | Failed required
+    notes "Notes": long
+    sets status = ready
+
+  form lease-out "Out on a lease" -> here
+    only if status = ready
+    lease "Lease": ref lease required
+    sets status = leased
+    sets lease = $lease
+    also to lease
+
+  form lease-back "Back from a lease" -> here
+    only if status = leased
+    condition "Came back": choice Good | Dirty | Damaged | Parts missing required
+    sets status = to check
+    sets lease = none
+    also to state lease
+
+  form repair "Send for repair" -> here
+    only if status = ready | to check
+    fault "What's wrong": long required
+    sets status = in repair
+
+  form repaired "Back from repair" -> here
+    only if status = in repair
+    work "Work done": long required
+    cost "Repair cost (R)": number total
+    sets status = to check
+
+  form count "Count (stock take)" -> here
+    stocktake "Stock take": text required
+    sets counted = $stocktake
+
+  form relabel "New label" -> here
+    barcode "New barcode": barcode required
+
+  form write-off "Write off" -> here
+    only if status = ready | to check | in repair | out
+    reason "Why": choice Stolen | Lost | Beyond repair | Sold required
+    recovered "Recovered from the customer or insurer (R)": number total
+    sets status = written off

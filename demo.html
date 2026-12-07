@@ -33,7 +33,7 @@ footer { padding:1.5rem; color:var(--soft); font-size:.85rem; }
 </style>
 </head>
 <body>
-<header><h1 id="title">Demo</h1><p>Scan a code with your phone's camera to be that person. Clients get the panic buttons; the control room gets the board. Press and hold a button and watch the control room.</p></header>
+<header><h1 id="title">Demo</h1><p id="intro">Scan a code with your phone's camera to be that person: your phone shows what they see and can do.</p></header>
 <div id="out"></div>
 <footer>Anyone with these codes can use the demo: they stand for its password.</footer>
 <script>
@@ -55,13 +55,24 @@ async function load() {
     return el("div", { className:"card" },
       el("img", { src:"/qr?text=" + encodeURIComponent(scan), alt:"QR code for " + p.person }),
       el("b", { textContent:p.person }),
-      el("div", { className:"where", textContent:(p.kind === "company" ? p.role : p.title) }),
+      el("div", { className:"where", textContent:(p.kind === "company" || !buttons ? p.role : p.title) }),
       el("a", { href:scan, textContent:link.replace(/^https?:\/\//, "") }));
   };
-  const groups = [
-    ["Control room and officers", d.people.filter(p => !p.page.startsWith("/button"))],
-    ["Clients", d.people.filter(p => p.page.startsWith("/button"))],
-  ];
+  // With panic buttons: the control room, then the clients. Otherwise
+  // place by place, the company's people first.
+  const buttons = d.people.some(p => p.page.startsWith("/button"));
+  let groups;
+  if (buttons) {
+    $("intro").textContent = "Scan a code with your phone's camera to be that person. Clients get the panic buttons; the control room gets the board. Press and hold a button and watch the control room.";
+    groups = [
+      ["Control room and officers", d.people.filter(p => !p.page.startsWith("/button"))],
+      ["Clients", d.people.filter(p => p.page.startsWith("/button"))],
+    ];
+  } else {
+    const at = new Map();
+    for (const p of d.people) at.set(p.at, [...(at.get(p.at) || []), p]);
+    groups = [...at.values()].map(ps => [ps[0].title, ps]);
+  }
   $("out").replaceChildren(...groups.filter(g => g[1].length).flatMap(([h, ps]) => [el("h2", { textContent:h }), el("div", { className:"grid" }, ...ps.map(card))]));
   pretend();
 }
