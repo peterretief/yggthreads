@@ -27,17 +27,18 @@ import (
 	"time"
 )
 
-//go:embed page.html labels.html button.html board.html demo.html status.html
+//go:embed page.html labels.html button.html board.html demo.html status.html time.html invoice.html hours.html
 var files embed.FS
 
 const usage = `yggthreads: names as the database (a proof of concept)
 
-  yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental,panic,itrental]
+  yggthreads seed  [-dir DIR] [-examples hospital,building,signs,rental,panic,itrental,timebilling]
                    take in the examples (the threads in examples/NAME): a
                    hospital (x), a building company (bco), a signs network
                    (signs), a tool and PC rental company (eh), an
-                   armed-response company (guard) and an IT rental company
-                   with quotes, hires and leases (it), moved
+                   armed-response company (guard), an IT rental company
+                   with quotes, hires and leases (it) and a consultant's
+                   time and billing (jd), moved
                    forward so their newest entry is today; into a tree that
                    has others already, too
   yggthreads serve [-dir DIR] [-listen ADDR]  open it in a browser

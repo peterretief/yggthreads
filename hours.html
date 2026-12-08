@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hours and income</title>
+<!-- /hours?as=PERSON#PRACTICE: what needs doing (unbilled time, invoices
+     not sent, payments waiting), each client's hours this month week by week
+     against their budget, prepaid hours left, and the tax year's income by
+     month and client with a tax estimate. All from the threads, live. -->
+<style>
+:root { --bg:#f4f1e8; --card:#fffdf7; --ink:#15211c; --soft:#5a665f; --line:#d6cfbc; --accent:#2e7a4f; --warn:#a0522d; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; align-items:baseline; padding:1rem 1.25rem .4rem; }
+header h1 { margin:0; font-size:1.3rem; }
+header nav { margin-left:auto; display:flex; gap:1rem; flex-wrap:wrap; }
+a { color:var(--accent); }
+.wrap { padding:.5rem 1.25rem 3rem; display:grid; gap:1rem; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:1rem; overflow-x:auto; }
+h2 { margin:0 0 .7rem; font-size:1rem; display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
+h2 .grow { margin-right:auto; }
+.tiles { display:flex; flex-wrap:wrap; gap:.6rem; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:.55rem .9rem; min-width:10rem; }
+.tile b { display:block; font-size:1.35rem; font-variant-numeric:tabular-nums; }
+.tile.warn b { color:var(--warn); }
+table { width:100%; border-collapse:collapse; font-size:.92rem; }
+th { text-align:left; font-size:.75rem; letter-spacing:.06em; text-transform:uppercase; color:var(--soft); padding:.3rem .45rem; border-bottom:1px solid var(--line); white-space:nowrap; }
+td { padding:.35rem .45rem; border-bottom:1px solid var(--line); vertical-align:top; }
+.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+tr.sum td { font-weight:700; border-top:2px solid var(--ink); }
+tr.group td { background:#efe9da; font-weight:700; }
+.over { color:var(--warn); font-weight:700; } .under { color:var(--soft); }
+.soft { color:var(--soft); }
+button { font:inherit; font-weight:600; border:1px solid var(--line); border-radius:8px; padding:.25rem .7rem; background:none; color:var(--accent); cursor:pointer; }
+input { font:inherit; width:4rem; padding:.2rem .35rem; border:1px solid var(--line); border-radius:6px; }
+ul { margin:.2rem 0 0; padding-left:1.1rem; }
+.err { padding:2rem 1.25rem; color:var(--warn); }
+@media print { body { background:#fff; } header nav, button { display:none; } .card { border:0; padding:0; } }
+</style>
+</head>
+<body>
+<header><h1 id="title">Hours and income</h1><nav><a id="time" href="#">Log time</a><a id="home" href="#">Everything</a><a href="#" onclick="print(); return false">Print</a></nav></header>
+<div class="wrap" id="out"><p class="err" style="color:var(--soft)">Loading…</p></div>
+<script>
+const as = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
+const root = decodeURIComponent(location.hash.slice(1));
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const q = "&as=" + encodeURIComponent(as);
+async function api(path) { const r = await fetch(path); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j; }
+const ymd = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const money = n => "R " + Math.round(n).toLocaleString("en-US").replace(/,/g, " ");
+const hrs = n => n ? (Math.round(n * 100) / 100).toString() : "";
+const made = (entries, form) => (entries.find(e => e.form === form) || { fields:{} }).fields;
+const link = (page, name) => "/" + page + "?as=" + encodeURIComponent(as) + "#" + name;
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+let month = new Date(); month.setDate(1); month.setHours(0, 0, 0, 0);
+let data;
+
+async function load() {
+  if (!as || !root) { $("out").replaceChildren(el("p", { className:"err", textContent:"Open this page as /hours?as=YOUR NAME#PRACTICE" })); return; }
+  $("time").href = link("time", root); $("home").href = link("", root);
+  const u = "&under=" + encodeURIComponent(root) + q;
+  const [ks, ts, is] = await Promise.all([api("/api/kind?kind=contract" + u), api("/api/kind?kind=time" + u), api("/api/kind?kind=invoice" + u)]);
+  $("title").textContent = ks.under.title + " · hours and income";
+  document.title = ks.under.title + " · hours and income";
+  const contracts = ks.items.map(k => ({ k, f:made(k.entries, "add-contract"), client:k.parent })).sort((a, b) => (a.client.title + a.k.title).localeCompare(b.client.title + b.k.title));
+  const times = ts.items.map(t => ({ t, f:made(t.entries, "log"), k:contracts.find(c => t.name.startsWith(c.k.name + ".")) })).filter(x => x.k);
+  const invoices = is.items.map(i => ({ i, f:made(i.entries, "invoice"), client:i.parent }));
+  data = { contracts, times, invoices };
+  draw();
+}
+
+function draw() {
+  const { contracts, times, invoices } = data;
+  // What needs doing.
+  const unbilled = times.filter(x => x.t.state.status === "unbilled" && +x.f.hours > 0 && x.k.k.state.pro_bono !== "Yes");
+  const byClient = new Map();
+  for (const x of unbilled) { const c = x.k.client; const v = byClient.get(c.name) || { c, h:0, r:0 }; v.h += +x.f.hours; v.r += +x.f.hours * +x.k.k.state.rate; byClient.set(c.name, v); }
+  const drafted = invoices.filter(x => x.i.state.status === "drafted"), sent = invoices.filter(x => x.i.state.status === "sent");
+  const sum = (xs, f) => xs.reduce((s, x) => s + f(x), 0);
+  const invLink = x => el("a", { href:link("invoice", x.i.name), textContent:x.f.number + " · " + x.client.title + " · " + money(x.f.amount) });
+  const todo = el("div", { className:"card" }, el("h2", { textContent:"What needs doing" }),
+    el("div", { className:"tiles" },
+      el("div", { className:"tile" + (byClient.size ? " warn" : "") }, el("b", { textContent:money(sum([...byClient.values()], v => v.r)) }), "time not invoiced yet",
+        el("ul", {}, ...[...byClient.values()].map(v => el("li", {}, el("a", { href:link("invoice", v.c.name), textContent:v.c.title }), " " + hrs(v.h) + " h")))),
+      el("div", { className:"tile" + (drafted.length ? " warn" : "") }, el("b", { textContent:money(sum(drafted, x => +x.f.amount)) }), "invoices not sent yet", el("ul", {}, ...drafted.map(x => el("li", {}, invLink(x))))),
+      el("div", { className:"tile" }, el("b", { textContent:money(sum(sent, x => +x.f.amount)) }), "waiting for payment", el("ul", {}, ...sent.map(x => el("li", {}, invLink(x)))))));
+
+  // The month, week by week (weeks start on Monday), against the budget.
+  const mEnd = new Date(month); mEnd.setMonth(mEnd.getMonth() + 1);
+  const weeks = [];
+  for (let w = new Date(month); w < mEnd;) {
+    const e = new Date(w); e.setDate(e.getDate() + (7 - (e.getDay() + 6) % 7)); if (e > mEnd) e.setTime(mEnd.getTime());
+    weeks.push([ymd(w), ymd(e)]); w = e;
+  }
+  const label = ([a, b]) => { const e = new Date(b + "T12:00"); e.setDate(e.getDate() - 1); return a.slice(8) + "–" + String(e.getDate()).padStart(2, "0"); };
+  const hoursIn = (c, a, b) => sum(times.filter(x => x.k === c && x.f.date.slice(0, 10) >= a && x.f.date.slice(0, 10) < b), x => (+x.f.hours || 0) + (+x.f.free || 0));
+  const row = c => {
+    const ws = weeks.map(w => hoursIn(c, ...w)), tot = ws.reduce((s, h) => s + h, 0), bud = +c.f.budget || 0;
+    return { c, ws, tot, bud, tr:el("tr", {}, el("td", {}, el("b", { textContent:c.client.title }), " · " + c.k.title),
+      el("td", { className:"n soft", textContent:hrs(bud) }), ...ws.map(h => el("td", { className:"n", textContent:hrs(h) })),
+      el("td", { className:"n", textContent:hrs(tot) }),
+      el("td", { className:"n " + (bud && tot > bud ? "over" : "under"), textContent:bud ? hrs(bud - tot) || "0" : "" })) };
+  };
+  const paid = contracts.filter(c => c.k.state.pro_bono !== "Yes" && c.k.state.status !== "ended"), pro = contracts.filter(c => c.k.state.pro_bono === "Yes" && c.k.state.status !== "ended");
+  const group = (title, cs) => {
+    const rs = cs.map(row);
+    const tw = weeks.map((_, i) => sum(rs, r => r.ws[i]));
+    return [el("tr", { className:"group" }, el("td", { colSpan:weeks.length + 4, textContent:title })), ...rs.map(r => r.tr),
+      el("tr", { className:"sum" }, el("td", { textContent:"Total" }), el("td", { className:"n", textContent:hrs(sum(rs, r => r.bud)) }), ...tw.map(h => el("td", { className:"n", textContent:hrs(h) })),
+        el("td", { className:"n", textContent:hrs(sum(rs, r => r.tot)) }), el("td", { className:"n", textContent:hrs(sum(rs, r => r.bud - r.tot)) }))];
+  };
+  const nav = (d, t) => Object.assign(el("button", { type:"button", textContent:t }), { onclick:() => { month.setMonth(month.getMonth() + d); draw(); } });
+  const hours = el("div", { className:"card" },
+    el("h2", {}, el("span", { className:"grow", textContent:"Hours in " + month.toLocaleDateString([], { month:"long", year:"numeric" }) }), nav(-1, "‹ Earlier"), nav(1, "Later ›")),
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", { textContent:"Client" }), el("th", { className:"n", textContent:"Budget" }), ...weeks.map(w => el("th", { className:"n", textContent:label(w) })), el("th", { className:"n", textContent:"Total" }), el("th", { className:"n", textContent:"Balance" }))),
+      el("tbody", {}, ...group("Paid work", paid), ...(pro.length ? group("Pro bono", pro) : []))));
+
+  // Prepaid hours: bought, used (billable time logged), left.
+  const pre = contracts.filter(c => +c.f.prepaid > 0).map(c => {
+    const used = sum(times.filter(x => x.k === c), x => +x.f.hours || 0), left = +c.f.prepaid - used;
+    return el("tr", {}, el("td", {}, el("b", { textContent:c.client.title }), " · " + c.k.title), el("td", { className:"n", textContent:hrs(+c.f.prepaid) }), el("td", { className:"n", textContent:hrs(used) }), el("td", { className:"n " + (left < 0 ? "over" : ""), textContent:hrs(left) || "0" }));
+  });
+  const prepaid = pre.length ? el("div", { className:"card" }, el("h2", { textContent:"Prepaid hours" }),
+    el("table", {}, el("thead", {}, el("tr", {}, ...["Client", "Bought", "Used", "Left"].map((h, i) => el("th", { className:i ? "n" : "", textContent:h })))), el("tbody", {}, ...pre))) : null;
+
+  // The tax year (March to February): invoiced by month and client, tax, net.
+  const fy = month.getMonth() >= 2 ? month.getFullYear() : month.getFullYear() - 1;
+  const ms = Array.from({ length:12 }, (_, i) => { const d = new Date(fy, 2 + i, 1); return ymd(d).slice(0, 7); });
+  const live = invoices.filter(x => x.i.state.status !== "cancelled" && ms.includes((x.f.issued || "").slice(0, 7)));
+  const clients = [...new Map(live.map(x => [x.client.name, x.client])).values()].sort((a, b) => a.title.localeCompare(b.title));
+  // A client's code, from its invoice numbers (HWT03/26 is HWT's).
+  const code = c => { const x = invoices.find(x => x.client.name === c.name); return x ? x.f.number.replace(/\d.*$/, "") || c.title : c.title; };
+  const tax = el("input", { type:"number", value:localStorage.getItem("tax-rate") || "28", min:"0", max:"60" });
+  tax.onchange = () => { localStorage.setItem("tax-rate", tax.value); draw(); };
+  const pct = +tax.value / 100;
+  const cell = (m, c) => sum(live.filter(x => x.f.issued.slice(0, 7) === m && (!c || x.client.name === c.name)), x => +x.f.amount);
+  const year = el("div", { className:"card" },
+    el("h2", {}, el("span", { className:"grow", textContent:"Income: 1 March " + fy + " to end February " + (fy + 1) }), el("span", { className:"soft", textContent:"Tax estimate" }), tax, el("span", { className:"soft", textContent:"%" })),
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", { textContent:"Month" }), ...clients.map(c => el("th", { className:"n", textContent:code(c), title:c.title })), ...["Total", "Tax", "Net"].map(h => el("th", { className:"n", textContent:h })))),
+      el("tbody", {}, ...ms.filter(m => cell(m)).map(m => { const t = cell(m); return el("tr", {}, el("td", { style:"white-space:nowrap", textContent:months[+m.slice(5) - 1] + " " + m.slice(0, 4) }), ...clients.map(c => el("td", { className:"n", textContent:cell(m, c) ? money(cell(m, c)) : "" })),
+          el("td", { className:"n", textContent:money(t) }), el("td", { className:"n soft", textContent:money(t * pct) }), el("td", { className:"n", textContent:money(t * (1 - pct)) })); }),
+        (() => { const t = sum(ms, m => cell(m)); return el("tr", { className:"sum" }, el("td", { textContent:"Total" }), ...clients.map(c => el("td", { className:"n", textContent:money(sum(ms, m => cell(m, c))) })),
+          el("td", { className:"n", textContent:money(t) }), el("td", { className:"n", textContent:money(t * pct) }), el("td", { className:"n", textContent:money(t * (1 - pct)) })); })())),
+    el("p", { className:"soft", textContent:"By the month each invoice was issued; cancelled invoices left out." }));
+  $("out").replaceChildren(todo, hours, prepaid, year);
+}
+load().catch(e => $("out").replaceChildren(el("p", { className:"err", textContent:"Something went wrong: " + e.message })));
+</script>
+</body>
+</html>

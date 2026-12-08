@@ -318,7 +318,7 @@ func handler(t *threads.Tree, ix *threads.Index, built int, buildTime time.Durat
 		top, _ := t.Node(threads.Top(under))
 		reply(w, map[string]any{"labels": out, "company": top.Title}, nil)
 	})
-	for _, page := range []string{"labels", "button", "board", "demo", "status"} {
+	for _, page := range []string{"labels", "button", "board", "demo", "status", "time", "invoice", "hours"} {
 		mux.HandleFunc("GET /"+page, func(w http.ResponseWriter, r *http.Request) {
 			b, _ := files.ReadFile(page + ".html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -476,6 +476,7 @@ func people(t *threads.Tree, top string) []person {
 		}
 	}
 	_, alarms := a.Kinds["alarm"]
+	_, timesheet := a.Kinds["time"]
 	out := []person{}
 	seen := map[string]bool{}
 	for _, name := range names {
@@ -496,6 +497,8 @@ func people(t *threads.Tree, top string) []person {
 				page = "/button" + q + name
 			case alarms:
 				page = "/board" + q + top
+			case timesheet && name == top:
+				page = "/time" + q + top
 			}
 			out = append(out, person{Person: who, Role: role, At: name, Title: n.Title, Kind: n.Kind, Slug: threads.LabelFrom(who), Page: page})
 		}

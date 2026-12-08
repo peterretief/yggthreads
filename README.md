@@ -207,6 +207,33 @@ and networking, hired by the day, week or month, and leased to businesses.
   `gen_itrental_test.go`) has 76 units, 12 customers, 36 hires over three
   months and two leases.
 
+The seventh example is time and billing for someone who works by the hour
+for several clients, `jd` (`apps/timebilling.forms`): a made-up consultant,
+Jo Daniels Consulting, with six made-up clients.
+
+| name | kind | its forms |
+|---|---|---|
+| `jd` | practice | Add a client, Change your details |
+| `jd.hwt` | client | Add a contract, Make an invoice, Note |
+| `jd.hwt.k1` | contract | Log time, Change the rate, End the contract |
+| `jd.hwt.k1.t0001` | time | Bill, Take off the invoice, Don't bill |
+| `jd.hwt.inv-01` | invoice | Sent, Paid, Cancel |
+
+- Every piece of time is a name of its own, so it's billed exactly once:
+  an invoice marks each piece billed on it, and its thread lists them.
+- `/time?as=Jo%20Daniels#jd`: log time (client, date, activity, billable
+  and non-billable hours, what you did) and see the week against budget.
+- `/invoice?as=Jo%20Daniels#jd.hwt`: the client's unbilled time in a
+  period, grouped by activity and rate, made into a numbered invoice
+  (HWT04/26); `#jd.hwt.inv-01` is the invoice laid out to print, with
+  Sent, Paid, and Cancel (which frees its time to be billed again).
+- `/hours?as=Jo%20Daniels#jd`: time not invoiced, invoices not sent and
+  payments waiting; each client's hours in a month, week by week, against
+  their budget; prepaid hours left; the tax year's income by month and
+  client with a tax estimate.
+- The example (`yggthreads seed -examples timebilling`, made by
+  `gen_timebilling_test.go`) has four months of time and 15 invoices.
+
 Only the top has a form to start with; the kinds in an app's `.forms` file
 say which forms each name below it has.
 
@@ -219,8 +246,8 @@ in whole days so the newest entry is today: rentals due next week stay due
 next week. Each example's top name can only be taken in once.
 
 ```sh
-./yggthreads seed                       # all six
-./yggthreads seed -examples rental      # or some: hospital, building, signs, rental, panic, itrental
+./yggthreads seed                       # all seven
+./yggthreads seed -examples rental      # or some: hospital, building, signs, rental, panic, itrental, timebilling
 ```
 
 To change an example, change its threads (or make it in the page and copy

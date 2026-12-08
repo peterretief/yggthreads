@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time</title>
+<!-- Log time against a client's contract, and see the week: each day's
+     time, and each client's hours against their weekly share of the
+     monthly budget. /time?as=PERSON#PRACTICE -->
+<style>
+:root { --bg:#f4f1e8; --card:#fffdf7; --ink:#15211c; --soft:#5a665f; --line:#d6cfbc; --accent:#2e7a4f; --warn:#a0522d; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; align-items:baseline; padding:1rem 1.25rem .4rem; }
+header h1 { margin:0; font-size:1.3rem; }
+header nav { margin-left:auto; display:flex; gap:1rem; flex-wrap:wrap; }
+a { color:var(--accent); }
+main { display:grid; grid-template-columns:minmax(18rem, 26rem) 1fr; gap:1.25rem; padding:.5rem 1.25rem 3rem; align-items:start; }
+@media (max-width: 760px) { main { grid-template-columns:1fr; } }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:1rem; }
+h2 { margin:0 0 .7rem; font-size:1rem; }
+label { display:block; font-weight:600; font-size:.9rem; margin:.55rem 0 .2rem; }
+input, select, textarea { width:100%; font:inherit; padding:.45rem .55rem; border:1px solid var(--line); border-radius:8px; background:#fff; color:inherit; }
+textarea { min-height:4.5rem; resize:vertical; }
+.two { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; }
+button { font:inherit; font-weight:700; border:0; border-radius:8px; padding:.55rem 1rem; background:var(--accent); color:#fff; cursor:pointer; }
+button.quiet { background:none; color:var(--accent); border:1px solid var(--line); font-weight:600; padding:.3rem .7rem; }
+.msg { margin:.6rem 0 0; min-height:1.2em; color:var(--soft); }
+.msg.bad { color:var(--warn); }
+.week { display:flex; gap:.5rem; align-items:center; margin-bottom:.6rem; flex-wrap:wrap; }
+.week b { margin-right:auto; }
+table { width:100%; border-collapse:collapse; font-size:.92rem; }
+th { text-align:left; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; color:var(--soft); padding:.3rem .4rem; border-bottom:1px solid var(--line); }
+td { padding:.35rem .4rem; border-bottom:1px solid var(--line); vertical-align:top; }
+td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+tr.day td { background:#efe9da; font-weight:700; }
+.soft { color:var(--soft); }
+.over { color:var(--warn); font-weight:700; }
+.pill { font-size:.75rem; padding:0 .45rem; border-radius:99px; background:#e4ecdf; color:#2b5a3d; white-space:nowrap; }
+.pill.unbilled { background:#f6e7c8; color:#7a5413; }
+.err { padding:2rem 1.25rem; color:var(--warn); }
+</style>
+</head>
+<body>
+<header><h1 id="title">Time</h1><nav><a id="hours" href="#">Hours and income</a><a id="home" href="#">Everything</a></nav></header>
+<div id="out"><p class="err" style="color:var(--soft)">Loading…</p></div>
+<script>
+const as = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
+const root = decodeURIComponent(location.hash.slice(1));
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const q = "&as=" + encodeURIComponent(as);
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) } : undefined);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const ymd = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const monday = d => { const m = new Date(d); m.setHours(0, 0, 0, 0); m.setDate(m.getDate() - (m.getDay() + 6) % 7); return m; };
+const hrs = n => (Math.round(n * 100) / 100).toString();
+let week = monday(new Date()), contracts = [], times = [];
+
+// What a piece of time is: its log entry's fields, and its state.
+const piece = t => { const e = t.entries.find(x => x.form === "log") || { fields:{} }; return { ...e.fields, at:(e.fields.date || "").slice(0, 10), t }; };
+
+async function load() {
+  if (!as || !root) { $("out").replaceChildren(el("p", { className:"err", textContent:"Open this page as /time?as=YOUR NAME#PRACTICE" })); return; }
+  $("hours").href = "/hours?as=" + encodeURIComponent(as) + "#" + root;
+  $("home").href = "/?as=" + encodeURIComponent(as) + "#" + root;
+  const [c, t] = await Promise.all([api("/api/kind?kind=contract&except=ended&under=" + encodeURIComponent(root) + q), api("/api/kind?kind=time&under=" + encodeURIComponent(root) + q)]);
+  $("title").textContent = c.under.title + " · time";
+  document.title = c.under.title + " · time";
+  contracts = c.items.sort((a, b) => (a.parent.title + a.title).localeCompare(b.parent.title + b.title));
+  times = t.items;
+  let activities = [];
+  if (contracts.length) {
+    const n = await api("/api/node?name=" + encodeURIComponent(contracts[0].name) + q);
+    activities = ((n.forms.find(f => f.name === "log") || { fields:[] }).fields.find(f => f.name === "activity") || { choices:[] }).choices;
+  }
+  $("out").replaceChildren(el("main", {}, logForm(activities), el("div", { className:"card", id:"weekcard" })));
+  showWeek();
+}
+
+function logForm(activities) {
+  const last = localStorage.getItem("time-contract");
+  const sel = el("select", { id:"contract", required:true }, ...contracts.map(k => el("option", { value:k.name, selected:k.name === last,
+    textContent:k.parent.title + " · " + k.title + (k.state.pro_bono === "Yes" ? " (pro bono)" : "") })));
+  const msg = el("p", { className:"msg" });
+  const f = el("form", { className:"card" },
+    el("h2", { textContent:"Log time" }),
+    el("label", { htmlFor:"contract", textContent:"Client and work" }), sel,
+    el("div", { className:"two" },
+      el("div", {}, el("label", { htmlFor:"date", textContent:"Date" }), el("input", { id:"date", type:"date", value:ymd(new Date()), required:true })),
+      el("div", {}, el("label", { htmlFor:"activity", textContent:"Activity" }), el("select", { id:"activity" }, ...activities.map(a => el("option", { textContent:a }))))),
+    el("div", { className:"two" },
+      el("div", {}, el("label", { htmlFor:"hours", textContent:"Billable hours" }), el("input", { id:"hours", type:"number", min:"0", step:"0.25", inputMode:"decimal" })),
+      el("div", {}, el("label", { htmlFor:"free", textContent:"Non-billable hours" }), el("input", { id:"free", type:"number", min:"0", step:"0.25", inputMode:"decimal" }))),
+    el("label", { htmlFor:"details", textContent:"What you did" }), el("textarea", { id:"details", required:true }),
+    el("p", {}, el("button", { type:"submit", textContent:"Save" })), msg);
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const hours = $("hours").value, free = $("free").value;
+    if (!(+hours > 0) && !(+free > 0)) { msg.className = "msg bad"; msg.textContent = "Put in the hours, billable or not."; return; }
+    const fields = { date:$("date").value + "T09:00", activity:$("activity").value, details:$("details").value.trim() };
+    if (+hours > 0) fields.hours = hours;
+    if (+free > 0) fields.free = free;
+    try {
+      await api("/api/submit", { at:sel.value, form:"log", target:"t" + Date.now().toString(36), fields, by:as });
+      localStorage.setItem("time-contract", sel.value);
+      msg.className = "msg"; msg.textContent = "Saved: " + (+hours || +free) + " h, " + sel.selectedOptions[0].textContent;
+      $("hours").value = ""; $("free").value = ""; $("details").value = "";
+      times = (await api("/api/kind?kind=time&under=" + encodeURIComponent(root) + q)).items;
+      week = monday(new Date($("date").value + "T12:00"));
+      showWeek();
+    } catch (e) { msg.className = "msg bad"; msg.textContent = e.message; }
+  };
+  return f;
+}
+
+function showWeek() {
+  const end = new Date(week); end.setDate(end.getDate() + 7);
+  const from = ymd(week), to = ymd(end);
+  const ps = times.map(piece).filter(p => p.at >= from && p.at < to).sort((a, b) => a.at.localeCompare(b.at) || a.t.name.localeCompare(b.t.name));
+  const nav = el("div", { className:"week" },
+    el("b", { textContent:"Week of " + week.toLocaleDateString([], { day:"numeric", month:"long", year:"numeric" }) }),
+    Object.assign(el("button", { className:"quiet", type:"button", textContent:"‹ Earlier" }), { onclick:() => { week.setDate(week.getDate() - 7); showWeek(); } }),
+    Object.assign(el("button", { className:"quiet", type:"button", textContent:"This week" }), { onclick:() => { week = monday(new Date()); showWeek(); } }),
+    Object.assign(el("button", { className:"quiet", type:"button", textContent:"Later ›" }), { onclick:() => { week.setDate(week.getDate() + 7); showWeek(); } }));
+  const kid = n => n.split(".").slice(0, 3).join(".");
+  const title = n => { const k = contracts.find(c => c.name === kid(n)); return k ? k.parent.title : n; };
+  const rows = [];
+  let day = "";
+  for (const p of ps) {
+    if (p.at !== day) {
+      day = p.at;
+      const sum = ps.filter(x => x.at === day).reduce((s, x) => s + (+x.hours || 0) + (+x.free || 0), 0);
+      rows.push(el("tr", { className:"day" }, el("td", { colSpan:3, textContent:new Date(day + "T12:00").toLocaleDateString([], { weekday:"long", day:"numeric", month:"short" }) }), el("td", { className:"n", textContent:hrs(sum) + " h" })));
+    }
+    const st = p.t.state.status;
+    rows.push(el("tr", {},
+      el("td", {}, el("b", { textContent:title(p.t.name) }), el("div", { className:"soft", textContent:p.activity })),
+      el("td", { textContent:p.details }),
+      el("td", {}, el("span", { className:"pill " + st, textContent:st })),
+      el("td", { className:"n", textContent:(+p.hours ? hrs(+p.hours) : "") + (+p.free ? " (" + hrs(+p.free) + " free)" : "") })));
+  }
+  // Each contract this week against a week's share of its monthly budget.
+  const per = contracts.map(k => {
+    const h = ps.filter(p => kid(p.t.name) === k.name).reduce((s, p) => s + (+p.hours || 0) + (+p.free || 0), 0);
+    const share = (+(k.entries.find(e => e.form === "add-contract") || { fields:{} }).fields.budget || 0) / 4.33;
+    return { k, h, share };
+  }).filter(x => x.h || x.share);
+  const budget = el("table", {}, el("thead", {}, el("tr", {}, el("th", { textContent:"This week" }), el("th", { className:"n", textContent:"Hours" }), el("th", { className:"n", textContent:"Budget" }))),
+    el("tbody", {}, ...per.map(x => el("tr", {}, el("td", { textContent:x.k.parent.title + " · " + x.k.title }),
+      el("td", { className:"n" + (x.share && x.h > x.share * 1.25 ? " over" : ""), textContent:hrs(x.h) }), el("td", { className:"n soft", textContent:x.share ? x.share.toFixed(1) : "" })))));
+  $("weekcard").replaceChildren(nav, rows.length ? el("table", {}, el("tbody", {}, ...rows)) : el("p", { className:"soft", textContent:"No time logged this week." }), el("h2", { style:"margin-top:1.2rem", textContent:"Against budget" }), budget);
+}
+load().catch(e => $("out").replaceChildren(el("p", { className:"err", textContent:"Something went wrong: " + e.message })));
+</script>
+</body>
+</html>

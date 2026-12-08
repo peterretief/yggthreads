@@ -1,0 +1,134 @@
+# Time and billing for someone who works by the hour for several clients:
+# log time against a client's contract, make invoices from it, see what's
+# been paid, and keep each client's hours against their monthly budget.
+# practice > client > contract > time, and client > invoice.
+#
+# Every piece of time logged is a name of its own, so it can be billed
+# exactly once: making an invoice ("Bill" on each piece, done for you by
+# /invoice) marks it billed on that invoice, and the invoice's thread lists
+# the time it covers. An invoice goes drafted, sent, paid. The pages:
+#   /time?as=PERSON#PRACTICE      log time, see the week
+#   /invoice?as=PERSON#CLIENT     make an invoice from unbilled time; with
+#                                 #CLIENT.INVOICE, the invoice to print
+#   /hours?as=PERSON#PRACTICE     hours against budget, prepaid hours left,
+#                                 income for the year, what's owed
+
+app timebilling "Time and billing"
+
+role owner: process everywhere, read, give roles
+role bookkeeper: process at practice client invoice, read
+role assistant: process at contract time, read
+role viewer: read
+
+top form start-practice "Start a practice" -> new practice
+  title from name
+  name "Your name or business name": text required
+  address "Address": long
+  phone "Phone": text
+  email "Email": text
+  tax "Tax number": text
+  bank "Banking details": long
+  terms "Payment due after (days)": number
+
+kind practice
+  form add-client "Add a client" -> new client
+    title from name
+    name "Organisation": text required
+    code "Invoice code (as in RCCTT01/25)": text required
+    contact "Contact person": text
+    address "Address": long
+    phone "Phone": text
+    email "Email": text
+
+  form details "Change your details" -> here
+    address "Address": long
+    phone "Phone": text
+    email "Email": text
+    tax "Tax number": text
+    bank "Banking details": long
+    terms "Payment due after (days)": number
+
+kind client
+  form add-contract "Add a contract" -> new contract
+    title from what
+    what "Work": text required
+    label "On the invoice (as in Co-Impact)": text
+    rate "Rate an hour (R)": number required
+    budget "Hours a month (budget)": number
+    prepaid "Prepaid hours": number
+    pro_bono "Pro bono": choice No | Yes required
+    sets status = active
+    sets rate = $rate
+    sets pro_bono = $pro_bono
+
+  form invoice "Make an invoice" -> new invoice
+    title from number
+    number "Invoice number": text required
+    issued "Date issued": time required
+    due "Payment date": time required
+    from "Period from": time required
+    to "Period to": time required
+    lines "Lines (details | hours | rate | amount)": long required
+    hours "Hours": number total
+    amount "Invoiced (R)": number required total
+    sets status = drafted
+
+  form note "Note" -> here
+    note "Note": long required
+
+kind contract
+  form log "Log time" -> new time
+    title from details
+    date "Date": time required
+    hours "Billable hours": number total
+    free "Non-billable hours": number total
+    activity "Activity": choice Coordination | Administration | Facilitation | Fundraising | Writing and reporting | Research | Travel required
+    details "Details": long required
+    sets status = unbilled
+
+  form rate "Change the rate" -> here
+    only if status = active
+    rate "New rate an hour (R)": number required
+    from "From": time required
+    sets rate = $rate
+
+  form end "End the contract" -> here
+    only if status = active
+    sets status = ended
+
+kind time
+  form bill "Bill" -> here
+    only if status = unbilled
+    invoice "Invoice": ref invoice required
+    sets status = billed
+    sets invoice = $invoice
+    also to invoice
+
+  form unbill "Take off the invoice" -> here
+    only if status = billed
+    sets status = unbilled
+    sets invoice = none
+    also to state invoice
+
+  form skip "Don't bill" -> here
+    only if status = unbilled
+    why "Why": text required
+    sets status = not billed
+
+kind invoice
+  form sent "Sent" -> here
+    only if status = drafted
+    how "How": choice Email | Printed | Client's portal required
+    to "To": text
+    sets status = sent
+
+  form paid "Paid" -> here
+    only if status = sent
+    received "Received (R)": number required total
+    on "Paid on": time required
+    sets status = paid
+
+  form cancel "Cancel" -> here
+    only if status = drafted | sent
+    why "Why": text required
+    sets status = cancelled

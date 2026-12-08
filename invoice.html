@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice</title>
+<!-- /invoice?as=PERSON#CLIENT: make an invoice from the client's unbilled
+     time (grouped by activity and rate, each piece then billed on it), and
+     the client's invoices. /invoice?as=PERSON#CLIENT.INVOICE: the invoice,
+     laid out to print, with what's next for it (sent, paid, cancel). -->
+<style>
+:root { --bg:#f4f1e8; --card:#fffdf7; --ink:#15211c; --soft:#5a665f; --line:#d6cfbc; --accent:#2e7a4f; --warn:#a0522d; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; align-items:baseline; padding:1rem 1.25rem .4rem; }
+header h1 { margin:0; font-size:1.3rem; }
+header nav { margin-left:auto; display:flex; gap:1rem; flex-wrap:wrap; }
+a { color:var(--accent); }
+.wrap { padding:.5rem 1.25rem 3rem; display:grid; gap:1rem; max-width:62rem; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:1rem; }
+h2 { margin:0 0 .7rem; font-size:1rem; }
+label { display:block; font-weight:600; font-size:.85rem; margin:0 0 .2rem; }
+input, select { width:100%; font:inherit; padding:.4rem .5rem; border:1px solid var(--line); border-radius:8px; background:#fff; color:inherit; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(10rem, 1fr)); gap:.6rem; }
+button { font:inherit; font-weight:700; border:0; border-radius:8px; padding:.5rem 1rem; background:var(--accent); color:#fff; cursor:pointer; }
+button.quiet { background:none; color:var(--accent); border:1px solid var(--line); font-weight:600; }
+button.danger { background:none; color:var(--warn); border:1px solid var(--line); font-weight:600; }
+button:disabled { opacity:.5; cursor:default; }
+table { width:100%; border-collapse:collapse; font-size:.92rem; }
+th { text-align:left; font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; color:var(--soft); padding:.3rem .4rem; border-bottom:1px solid var(--line); }
+td { padding:.35rem .4rem; border-bottom:1px solid var(--line); vertical-align:top; }
+.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.soft { color:var(--soft); }
+.msg { min-height:1.2em; margin:.5rem 0 0; color:var(--soft); }
+.msg.bad { color:var(--warn); }
+.pill { font-size:.75rem; padding:0 .45rem; border-radius:99px; background:#e4ecdf; color:#2b5a3d; }
+.pill.drafted { background:#f6e7c8; color:#7a5413; } .pill.sent { background:#dde6f6; color:#27406e; } .pill.cancelled { background:#eee; color:#777; }
+.actions { display:flex; flex-wrap:wrap; gap:.5rem; align-items:end; }
+.actions > div { min-width:9rem; }
+.err { padding:2rem 1.25rem; color:var(--warn); }
+/* The invoice itself, as on paper. */
+.paper { background:#fff; color:#111; border:1px solid var(--line); padding:2.2rem 2.4rem; max-width:52rem; font-size:14px; }
+.paper .head { display:grid; grid-template-columns:1fr auto; gap:1rem 2rem; }
+.paper .addr { white-space:pre-line; }
+.paper dl { display:grid; grid-template-columns:auto auto; gap:.15rem 1rem; margin:0; align-content:start; }
+.paper dt { font-weight:700; } .paper dd { margin:0; text-align:right; }
+.paper h3 { font-size:1.6rem; margin:1.6rem 0 .2rem; letter-spacing:.05em; }
+.paper .period { margin:0 0 1rem; }
+.paper table td, .paper table th { border-color:#bbb; color:#111; }
+.paper tfoot td { font-weight:700; border-bottom:0; border-top:2px solid #111; }
+.paper .bank { margin-top:2rem; white-space:pre-line; }
+.paper .label { font-weight:700; margin:0 0 .2rem; }
+@media print {
+  body { background:#fff; } header, .noprint { display:none !important; }
+  .wrap { padding:0; } .paper { border:0; padding:0; max-width:none; }
+}
+</style>
+</head>
+<body>
+<header class="noprint"><h1 id="title">Invoice</h1><nav><a id="time" href="#">Log time</a><a id="hours" href="#">Hours and income</a><a id="home" href="#">Everything</a></nav></header>
+<div class="wrap" id="out"><p class="err" style="color:var(--soft)">Loading…</p></div>
+<script>
+const as = new URLSearchParams(location.search).get("as") || localStorage.getItem("yggthreads-me") || "";
+const here = decodeURIComponent(location.hash.slice(1));
+const root = here.split(".")[0];
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const q = "&as=" + encodeURIComponent(as);
+async function api(path, body) {
+  const r = await fetch(path, body ? { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(body) } : undefined);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+const submit = (at, form, fields, target = "") => api("/api/submit", { at, form, target, fields, by:as });
+const ymd = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const dmy = s => s ? s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4) : "";
+const money = n => "R " + (+n).toLocaleString("en-US", { minimumFractionDigits:2, maximumFractionDigits:2 }).replace(/,/g, " ");
+const hrs = n => (Math.round(n * 100) / 100).toString();
+const made = (entries, form) => (entries.find(e => e.form === form) || { fields:{} }).fields;
+const link = (page, name) => "/" + page + "?as=" + encodeURIComponent(as) + "#" + name;
+const msgEl = () => el("p", { className:"msg" });
+const fail = (m, e) => { m.className = "msg bad"; m.textContent = e.message || e; };
+
+// The practice's details: what it was started with, then any changes.
+async function practice() {
+  const n = await api("/api/node?name=" + encodeURIComponent(root) + q);
+  const d = {};
+  for (const e of [...n.entries].sort((a, b) => a.at.localeCompare(b.at))) if (e.node === root && (e.form === "start-practice" || e.form === "details")) Object.assign(d, Object.fromEntries(Object.entries(e.fields).filter(([, v]) => v !== "")));
+  return { title:n.node.title, ...d };
+}
+
+async function load() {
+  if (!as || !here) { $("out").replaceChildren(el("p", { className:"err", textContent:"Open this page as /invoice?as=YOUR NAME#CLIENT" })); return; }
+  $("time").href = link("time", root); $("hours").href = link("hours", root); $("home").href = link("", here);
+  const n = await api("/api/node?name=" + encodeURIComponent(here) + q);
+  if (n.node.kind === "invoice") return showInvoice(n);
+  if (n.node.kind !== "client") throw new Error("open a client or one of its invoices");
+  return makeInvoice(n);
+}
+
+// Make one: the client's unbilled billable time in a period, by activity and rate.
+async function makeInvoice(n) {
+  const client = here, c = made(n.entries, "add-client");
+  $("title").textContent = n.node.title + " · invoices";
+  document.title = n.node.title + " · invoices";
+  const [p, ks, ts, invs] = await Promise.all([practice(),
+    api("/api/kind?kind=contract&under=" + encodeURIComponent(client) + q), api("/api/kind?kind=time&under=" + encodeURIComponent(client) + q),
+    api("/api/kind?kind=invoice&under=" + encodeURIComponent(client) + q)]);
+  const contract = name => ks.items.find(k => name.startsWith(k.name + "."));
+  const open = ts.items.map(t => ({ t, f:made(t.entries, "log") })).filter(x => x.t.state.status === "unbilled" && +x.f.hours > 0 && contract(x.t.name) && contract(x.t.name).state.pro_bono !== "Yes")
+    .sort((a, b) => a.f.date.localeCompare(b.f.date));
+  const lastTo = invs.items.filter(i => i.state.status !== "cancelled").map(i => made(i.entries, "invoice").to || "").sort().pop();
+  const today = new Date(), due = new Date(); due.setDate(due.getDate() + (+p.terms || 7));
+  const fromDefault = lastTo ? ymd(new Date(new Date(lastTo.slice(0, 10) + "T12:00").getTime() + 864e5)) : (open[0] ? open[0].f.date.slice(0, 10) : ymd(today));
+  const seq = invs.items.length + 1;
+  const inputs = {
+    number:el("input", { value:(c.code || "INV") + String(seq).padStart(2, "0") + "/" + String(today.getFullYear()).slice(2) }),
+    issued:el("input", { type:"date", value:ymd(today) }), due:el("input", { type:"date", value:ymd(due) }),
+    from:el("input", { type:"date", value:fromDefault }), to:el("input", { type:"date", value:ymd(today) }),
+  };
+  const field = (k, l) => el("div", {}, el("label", { textContent:l }), inputs[k]);
+  const list = el("div"), msg = msgEl();
+  const go = el("button", { type:"button", textContent:"Make the invoice" });
+  let picked = [], lines = [];
+  const redraw = () => {
+    const from = inputs.from.value, to = inputs.to.value;
+    const inPeriod = open.filter(x => x.f.date.slice(0, 10) >= from && x.f.date.slice(0, 10) <= to);
+    const boxes = new Map();
+    const rows = inPeriod.map(x => {
+      const b = el("input", { type:"checkbox", checked:true, style:"width:auto" });
+      b.onchange = sum;
+      boxes.set(x, b);
+      return el("tr", {}, el("td", {}, b), el("td", { textContent:dmy(x.f.date) }), el("td", { textContent:x.f.activity }), el("td", { textContent:x.f.details }), el("td", { className:"n", textContent:hrs(+x.f.hours) }));
+    });
+    const preview = el("tbody");
+    function sum() {
+      picked = inPeriod.filter(x => boxes.get(x).checked);
+      const g = new Map();
+      for (const x of picked) {
+        const k = contract(x.t.name), label = made(k.entries, "add-contract").label || "", rate = +k.state.rate;
+        const key = (x.f.activity + " " + label).trim() + "|" + rate;
+        g.set(key, (g.get(key) || 0) + +x.f.hours);
+      }
+      lines = [...g].sort().map(([key, h]) => { const [d, rate] = key.split("|"); return { d, h, rate:+rate, a:h * +rate }; });
+      const th = lines.reduce((s, l) => s + l.h, 0), ta = lines.reduce((s, l) => s + l.a, 0);
+      preview.replaceChildren(...lines.map(l => el("tr", {}, el("td", { textContent:l.d }), el("td", { className:"n", textContent:hrs(l.h) }), el("td", { className:"n", textContent:money(l.rate) }), el("td", { className:"n", textContent:money(l.a) }))),
+        el("tr", {}, el("td", { innerHTML:"<b>TOTAL</b>" }), el("td", { className:"n", innerHTML:"<b>" + hrs(th) + "</b>" }), el("td"), el("td", { className:"n", innerHTML:"<b>" + money(ta) + "</b>" })));
+      go.disabled = !picked.length;
+    }
+    list.replaceChildren(
+      rows.length ? el("table", {}, el("thead", {}, el("tr", {}, ...["", "Date", "Activity", "Details", "Hours"].map((h, i) => el("th", { className:i === 4 ? "n" : "", textContent:h })))), el("tbody", {}, ...rows))
+        : el("p", { className:"soft", textContent:"No unbilled time in this period." }),
+      el("h2", { style:"margin-top:1rem", textContent:"On the invoice" }),
+      el("table", {}, el("thead", {}, el("tr", {}, ...["Details", "Hours", "Rate", "Amount"].map((h, i) => el("th", { className:i ? "n" : "", textContent:h })))), preview));
+    sum();
+  };
+  inputs.from.onchange = inputs.to.onchange = redraw;
+  go.onclick = async () => {
+    go.disabled = true;
+    try {
+      const name = "inv-" + String(seq).padStart(2, "0");
+      const th = lines.reduce((s, l) => s + l.h, 0), ta = lines.reduce((s, l) => s + l.a, 0);
+      await submit(client, "invoice", { number:inputs.number.value.trim(), issued:inputs.issued.value + "T00:00", due:inputs.due.value + "T00:00",
+        from:inputs.from.value + "T00:00", to:inputs.to.value + "T00:00", hours:String(th), amount:ta.toFixed(2),
+        lines:lines.map(l => l.d + " | " + hrs(l.h) + " | " + l.rate + " | " + l.a.toFixed(2)).join("\n") }, name);
+      let done = 0;
+      for (const x of picked) { await submit(x.t.name, "bill", { invoice:client + "." + name }); msg.textContent = "Billing the time: " + ++done + " of " + picked.length; }
+      location.hash = client + "." + name;
+    } catch (e) { fail(msg, e); go.disabled = false; }
+  };
+  const past = invs.items.sort((a, b) => b.name.localeCompare(a.name)).map(i => {
+    const f = made(i.entries, "invoice");
+    return el("tr", {}, el("td", {}, el("a", { href:link("invoice", i.name), textContent:f.number })), el("td", { textContent:dmy(f.issued) }),
+      el("td", { textContent:dmy(f.from) + " – " + dmy(f.to) }), el("td", { className:"n", textContent:money(f.amount) }), el("td", {}, el("span", { className:"pill " + i.state.status, textContent:i.state.status })));
+  });
+  $("out").replaceChildren(
+    el("div", { className:"card" }, el("h2", { textContent:"New invoice for " + n.node.title }),
+      el("div", { className:"grid" }, field("number", "Invoice number"), field("issued", "Date issued"), field("due", "Payment date"), field("from", "Time from"), field("to", "Time to")),
+      el("h2", { style:"margin-top:1rem", textContent:"Unbilled time" }), list, el("p", {}, go), msg),
+    el("div", { className:"card" }, el("h2", { textContent:"Invoices" }), past.length ? el("table", {}, el("tbody", {}, ...past)) : el("p", { className:"soft", textContent:"None yet." })));
+  redraw();
+}
+
+// One invoice: on paper, and what's next for it.
+async function showInvoice(n) {
+  const client = here.split(".").slice(0, 2).join(".");
+  const [p, cn, ts] = await Promise.all([practice(), api("/api/node?name=" + encodeURIComponent(client) + q), api("/api/kind?kind=time&under=" + encodeURIComponent(client) + q)]);
+  const f = made(n.entries, "invoice"), c = made(cn.entries, "add-client"), st = n.state.status;
+  $("title").textContent = f.number + " · " + cn.node.title;
+  document.title = "Invoice " + f.number;
+  const lines = (f.lines || "").split("\n").filter(Boolean).map(l => l.split("|").map(s => s.trim()));
+  const paper = el("div", { className:"paper" },
+    el("div", { className:"head" },
+      el("div", {}, el("p", { className:"label", textContent:"From:" }), el("div", { className:"addr", textContent:[p.title, p.address, p.phone, p.email].filter(Boolean).join("\n") })),
+      el("dl", {}, el("dt", { textContent:"Invoice number:" }), el("dd", { textContent:f.number }), el("dt", { textContent:"Date issued:" }), el("dd", { textContent:dmy(f.issued) }),
+        el("dt", { textContent:"Payment date:" }), el("dd", { textContent:dmy(f.due) }), p.tax ? el("dt", { textContent:"Tax number:" }) : null, p.tax ? el("dd", { textContent:p.tax }) : null,
+        el("dt", { textContent:"TOTAL:" }), el("dd", { textContent:money(f.amount) })),
+      el("div", {}, el("p", { className:"label", textContent:"To:" }), el("div", { className:"addr", textContent:[c.contact, c.name, c.address, c.phone, c.email].filter(Boolean).join("\n") }))),
+    el("h3", { textContent:"INVOICE" }), el("p", { className:"period", textContent:dmy(f.from) + " – " + dmy(f.to) }),
+    el("table", {}, el("thead", {}, el("tr", {}, ...["Details", "Hours", "Rate", "Amount"].map((h, i) => el("th", { className:i ? "n" : "", textContent:h })))),
+      el("tbody", {}, ...lines.map(l => el("tr", {}, el("td", { textContent:l[0] }), el("td", { className:"n", textContent:l[1] }), el("td", { className:"n", textContent:money(l[2]) }), el("td", { className:"n", textContent:money(l[3]) })))),
+      el("tfoot", {}, el("tr", {}, el("td", { textContent:"TOTAL" }), el("td", { className:"n", textContent:hrs(+f.hours) }), el("td"), el("td", { className:"n", textContent:money(f.amount) })))),
+    p.bank ? el("div", { className:"bank" }, el("p", { className:"label", textContent:"Banking details" }), p.bank) : null);
+  if (st === "cancelled") paper.prepend(el("p", { style:"color:#a0522d;font-weight:700;font-size:1.2rem", textContent:"CANCELLED" }));
+  // What's next.
+  const msg = msgEl(), act = el("div", { className:"actions" });
+  const step = async (form, fields) => { try { await submit(here, form, fields); location.reload(); } catch (e) { fail(msg, e); } };
+  act.append(Object.assign(el("button", { type:"button", className:"quiet", textContent:"Print" }), { onclick:() => print() }));
+  if (st === "drafted") act.append(Object.assign(el("button", { type:"button", textContent:"Mark as sent" }), { onclick:() => step("sent", { how:"Email", to:c.email || c.contact || "" }) }));
+  if (st === "sent") {
+    const amt = el("input", { type:"number", step:"0.01", value:(+f.amount).toFixed(2) }), on = el("input", { type:"date", value:ymd(new Date()) });
+    act.append(el("div", {}, el("label", { textContent:"Received (R)" }), amt), el("div", {}, el("label", { textContent:"Paid on" }), on),
+      Object.assign(el("button", { type:"button", textContent:"Paid" }), { onclick:() => step("paid", { received:amt.value, on:on.value + "T00:00" }) }));
+  }
+  if (st === "drafted" || st === "sent") act.append(Object.assign(el("button", { type:"button", className:"danger", textContent:"Cancel and free the time" }), { onclick:async () => {
+    const why = prompt("Why is it cancelled?");
+    if (!why) return;
+    try {
+      await submit(here, "cancel", { why });
+      for (const t of ts.items.filter(t => t.state.invoice === here && t.state.status === "billed")) await submit(t.name, "unbill", {});
+      location.reload();
+    } catch (e) { fail(msg, e); }
+  } }));
+  const covered = ts.items.filter(t => t.state.invoice === here).map(t => made(t.entries, "log")).sort((a, b) => a.date.localeCompare(b.date));
+  $("out").replaceChildren(
+    el("div", { className:"card noprint" }, el("h2", {}, "Invoice ", f.number, " ", el("span", { className:"pill " + st, textContent:st }), " ", el("a", { href:link("invoice", client), textContent:"all " + cn.node.title + " invoices" })), act, msg),
+    paper,
+    covered.length ? el("div", { className:"card noprint" }, el("h2", { textContent:"The time on it" }), el("table", {}, el("tbody", {}, ...covered.map(x => el("tr", {},
+      el("td", { textContent:dmy(x.date) }), el("td", { textContent:x.activity }), el("td", { textContent:x.details }), el("td", { className:"n", textContent:hrs(+x.hours) })))))) : null);
+}
+const run = () => load().catch(e => $("out").replaceChildren(el("p", { className:"err", textContent:"Something went wrong: " + e.message })));
+run();
+addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>
